@@ -1,0 +1,19 @@
+#!/usr/bin/env sh
+# Fails when any commit reachable from REF (default HEAD) mentions the retired
+# predecessor project's name in its message, its changed paths, or its diff.
+#
+#   scripts/check-public-history [REF]
+#
+# Run it on the commit you are about to publish. See "Publishing" in AGENTS.md.
+set -eu
+ref="${1:-HEAD}"
+needle="t""sfx"
+hits=$(git log --format='%h %s' -i --grep="$needle" "$ref"; \
+       git log --format='%h %s' -i -G"$needle" "$ref"; \
+       git log --format='%h %s' --name-only "$ref" | grep -i "$needle" || true)
+hits=$(printf '%s\n' "$hits" | sed '/^$/d' | sort -u)
+if [ -n "$hits" ]; then
+  printf 'retired name found in the history of %s:\n%s\n' "$ref" "$hits" >&2
+  exit 1
+fi
+echo "history of $ref is clean"

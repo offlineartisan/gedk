@@ -1,0 +1,39 @@
+[package]
+name = "gedk-fx-plugin-runtime"
+description = "Pure-Rust runtime for gedk-fx native plug-ins: NativeDsp engine, type-erased Device trait, lock-free PanelLink, dynamic ABI, and optional format wrappers"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# Core runtime (`spec`, `engine`, `device`, `link`, `abi`) depends only on
+# `gedk-fx-spec`.
+default = []
+# Plug-in editor windowing marker feature.
+windowing = []
+# CLAP + nih-plug wrapper (ISC; default-features disabled so GPL-3.0 `vst3-sys` is never pulled).
+nih-plug = ["dep:nih_plug", "windowing"]
+# Pure-Rust LV2 C ABI adapter.
+lv2 = ["windowing"]
+# Standalone audio/MIDI I/O via `gedk-fx-audio` plus desktop windowing.
+standalone-io = ["dep:gedk-fx-audio", "windowing"]
+# Editors whose panel is a Rust gedk view (`<entry>.panel.rs`), through `gedk-fx-ui`.
+gedk = ["dep:gedk-fx-ui", "windowing"]
+# Opt-in dev telemetry exports for locally hosted builds.
+dev-telemetry = []
+# Test-only telemetry exports and an audio-thread allocation counter.
+inspector = ["dev-telemetry"]
+# Host-side dynamic library loader (`DynamicDevice::load`) backed by `libloading`.
+dynamic-abi-host = ["dep:libloading"]
+
+[dependencies]
+gedk-fx-spec.workspace = true
+gedk-fx-ui = { workspace = true, optional = true }
+# nih-plug is ISC; `default-features = false` keeps its optional GPL-3.0 `vst3` feature disabled.
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", rev = "de421011f41a6d10fc8c7a6084e4f4dee0143683", default-features = false, features = ["standalone"], optional = true }
+gedk-fx-audio = { path = "../gedk-fx-audio", optional = true }
+libloading = { version = "0.7", optional = true }

@@ -1,0 +1,70 @@
+[workspace]
+resolver = "3"
+members = [
+    # UI toolkit
+    "crates/gedk-platform",
+    "crates/gedk-renderer",
+    "crates/gedk",
+    # Workbench desktop studio
+    "crates/gedk-workbench",
+    "crates/gedk-workbench-hot",
+    "crates/gedk-workbench/sections/tools",
+    "crates/gedk-workbench/sections/run",
+    "crates/gedk-workbench/sections/chat",
+    "crates/gedk-workbench/sections/strip",
+    "crates/gedk-workbench/sections/canvas",
+    "crates/gedk-workbench/sections/selection",
+    # DSP / audio / plugin stack
+    "crates/gedk-fx-spec",
+    "crates/gedk-fx-compiler",
+    "crates/gedk-ysfx-host",
+    "crates/gedk-fx-conformance",
+    "crates/gedk-fx-ui",
+    "crates/gedk-fx-cli",
+    "crates/gedk-fx-audio",
+    "crates/gedk-fx-plugin-runtime",
+    "crates/gedk-fx-plugin",
+    "crates/gedk-fx-host",
+]
+exclude = [
+    # Dynamic-library wrapper must be built as a dependency (not a workspace root target)
+    # so Cargo passes `-C prefer-dynamic` and links `libstd` once across host and hot cdylibs.
+    "crates/gedk-platform-dylib",
+    "vendor/ysfx",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Nicholas Bowen (offlineartisan)"]
+license = "MIT"
+repository = "https://github.com/offlineartisan/gedk"
+rust-version = "1.95"
+
+[workspace.dependencies]
+gedk-platform = { path = "crates/gedk-platform" }
+gedk-platform-dylib = { path = "crates/gedk-platform-dylib" }
+gedk-renderer = { path = "crates/gedk-renderer" }
+gedk = { path = "crates/gedk" }
+gedk-fx-spec = { path = "crates/gedk-fx-spec" }
+gedk-fx-compiler = { path = "crates/gedk-fx-compiler" }
+gedk-ysfx-host = { path = "crates/gedk-ysfx-host" }
+gedk-fx-plugin = { path = "crates/gedk-fx-plugin" }
+gedk-fx-host = { path = "crates/gedk-fx-host" }
+gedk-fx-ui = { path = "crates/gedk-fx-ui" }
+oxc_allocator = "0.146"
+oxc_ast = "0.146"
+oxc_ast_visit = "0.146"
+oxc_parser = "0.146"
+oxc_span = "0.146"
+oxc_syntax = "0.146"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[profile.release]
+# Dynamic linking for in-process Fix Right Here hot reload requires LTO off; keeping
+# multiple codegen units and incremental compilation also keeps UI hot reloads fast.
+lto = false
+codegen-units = 16
+incremental = true

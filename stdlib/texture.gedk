@@ -1,0 +1,565 @@
+/**
+ * Texture, freeze, granular, pitch-shift, looping delay, and multitap delay processors.
+ *
+ * All delay ceilings are compile-time constants sized for 44.1 kHz - 192 kHz operation
+ * (`Math.ceil(maxMs * 192)`).
+ *
+ * Portions derived from Mutable Instruments `eurorack`
+ * (`clouds/dsp/audio_buffer.h`, `clouds/dsp/granular_sample_player.h`,
+ * `clouds/dsp/grain.h`, `clouds/dsp/fx/pitch_shifter.h`,
+ * `clouds/dsp/looping_sample_player.h`, `beads/dsp/delay_line.h`,
+ * `beads/dsp/granular_player.h`, `beads/dsp/grain_envelope.h`,
+ * `beads/dsp/delay_granular_player.h`, `beads/dsp/multitap_delay.h`).
+ * Copyright 2012-2021 Emilie Gillet, MIT License.
+ */
+
+import type { DspStage } from "./combinators.gedk";
+import {
+  clamp,
+  lerp,
+  msToSamples,
+  onePoleCoef,
+  safeDiv,
+  safeNum,
+  slew,
+  smoothStep,
+  wrap,
+} from "./math.gedk";
+import { delayLinear } from "./time.gedk";
+
+const PITCH_SHIFTER_MAX_SAMPLES = Math.ceil(64 * 192) + 16;
+
+function safeSr(): Signal {
+  return clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+}
+
+function freezeChannel(
+  input: Signal,
+  freezeGate: Signal,
+  loopLen: Signal,
+  maxSamples: number,
+): Signal {
+  const inp = safeNum(input, 0);
+  const f = clamp(safeNum(freezeGate, 0), 0, 1);
+  const dSamp = Math.max(0, loopLen - 1);
+  return feedback((prev: Signal): Signal => {
+    const tail = delay(prev, dSamp, maxSamples);
+    return select(f >= 0.9999, tail, lerp(inp, tail, f));
+  });
+}
+
+/**
+ * Stereo freezable circular stream buffer returning `[streamL, streamR, freezeGate, freezeOffset]`.
+ *
+ * While `freeze < 0.5`, `streamL`/`streamR` follow `inL`/`inR` with zero latency.
+ * When `freeze >= 0.5`, `freezeGate` ramps linearly to `1` over 5 ms (`slew(..., 200)`) and locks
+ * into exact unity-gain integer-sample recirculation over `bufferMs` (clamped to `[2, maxMs]` ms),
+ * while `freezeOffset` advances modulo loop length (`wrap`) so readers stay anchored in the loop.
+ * `maxMs` is a compile-time ceiling sized for 192 kHz (`Math.ceil(maxMs * 192) + 32`).
+ */
+export function freezeBuffer(
+  inL: Signal,
+  inR: Signal,
+  freeze: Signal,
+  bufferMs: Signal = 1000,
+  maxMs: number = 1000,
+): SignalBus<4> {
+  const safeMaxMs = Math.max(10, maxMs);
+  const maxSamples = Math.ceil(safeMaxMs * 192) + 32;
+  const sr = safeSr();
+  const reqSamples = clamp(safeNum(bufferMs, safeMaxMs), 2, safeMaxMs) * 0.001 * sr;
+  const loopLen = Math.round(clamp(reqSamples, 64, maxSamples - 32));
+
+  const target = select(safeNum(freeze, 0) >= 0.5, 1, 0);
+  const freezeGate = slew(target, 200);
+  const streamL = freezeChannel(inL, freezeGate, loopLen, maxSamples);
+  const streamR = freezeChannel(inR, freezeGate, loopLen, maxSamples);
+
+  const freezeOffset = feedback((prev: Signal): Signal => {
+    const stepped = wrap(prev + 1, 0, loopLen);
+    return select(freezeGate > 0.5, stepped, 0);
+  });
+
+  return bus(streamL, streamR, freezeGate, freezeOffset);
+}
+
+/**
+ * Stereo delay-line pitch shifter with two triangle-crossfaded read taps (`delayLinear`),
+ * `pitchSemitones` in `[-24, 24]`, `windowMs` in `[10, 64]` ms (default `30` ms), and `mix` in `[0, 1]`.
+ *
+ * Provides exact zero-delay identity passthrough when `|pitchSemitones| <= 0.02`, smoothly
+ * crossfading into full pitch-shifted output across `[0.02, 0.07]` semitones.
+ * Delay buffers are sized for 192 kHz (`Math.ceil(64 * 192) + 16`).
+ */
+export function pitchShifter(
+  pitchSemitones: Signal = 0,
+  windowMs: Signal = 30,
+  mix: Signal = 1,
+): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const semi = clamp(safeNum(pitchSemitones, 0), -24, 24);
+    const ratio = Math.pow(2, semi / 12);
+    const winMs = clamp(safeNum(windowMs, 30), 10, 64);
+    const winSamples = clamp(msToSamples(winMs), 64, PITCH_SHIFTER_MAX_SAMPLES - 8);
+    const m = clamp(safeNum(mix, 1), 0, 1);
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+
+    const phaseInc = safeDiv(1 - ratio, winSamples, 0);
+    const phase = feedback((prev: Signal): Signal => {
+      const next = prev + phaseInc;
+      return next - Math.floor(next);
+    });
+    const phase2Raw = phase + 0.5;
+    const phase2 = phase2Raw - Math.floor(phase2Raw);
+
+    const d1 = phase * winSamples;
+    const d2 = phase2 * winSamples;
+    const tri = 2 * Math.min(phase, 1 - phase);
+    const w1 = tri;
+    const w2 = 1 - tri;
+
+    const shL =
+      delayLinear(inL, d1, PITCH_SHIFTER_MAX_SAMPLES) * w1 +
+      delayLinear(inL, d2, PITCH_SHIFTER_MAX_SAMPLES) * w2;
+    const shR =
+      delayLinear(inR, d1, PITCH_SHIFTER_MAX_SAMPLES) * w1 +
+      delayLinear(inR, d2, PITCH_SHIFTER_MAX_SAMPLES) * w2;
+
+    const bypassWet = clamp((Math.abs(semi) - 0.02) * 20, 0, 1);
+    const effMix = m * bypassWet;
+    return bus(lerp(inL, shL, effMix), lerp(inR, shR, effMix));
+  };
+}
+
+const TWO_PI = 2 * Math.PI;
+
+function wrapBufferDelay(d: Signal, loopLen: Signal): Signal {
+  const len = Math.max(safeNum(loopLen, 64), 64);
+  return wrap(d, 0, len);
+}
+
+function smoothInit(x: Signal, ms: Signal): Signal {
+  const c = onePoleCoef(ms);
+  const target = safeNum(x, 0);
+  const st = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const val = select(prev[1] < 0.5, target, prev[0] * c + target * (1 - c));
+    return bus(val, 1);
+  });
+  return st[0];
+}
+
+function prngOnEdge(edge: Signal, seed: number): Signal {
+  const initSeed = Math.floor(Math.min(2147483646, Math.max(1, Math.round(seed))));
+  const state = feedback((prev: Signal): Signal => {
+    const cur = select(prev < 0.5, initSeed, prev);
+    const stepped = (cur * 48271) % 2147483647;
+    return select(edge > 0.5, stepped, cur);
+  });
+  return state / 2147483647;
+}
+
+function grainWindow(phase: Signal, shape: Signal): Signal {
+  const p = clamp(safeNum(phase, 0), 0, 1);
+  const sh = clamp(safeNum(shape, 0.5), 0, 1);
+  const tri = 1 - Math.abs(2 * p - 1);
+  const trap = clamp(4 * tri, 0, 1);
+  const hann = 0.5 * (1 - Math.cos(TWO_PI * p));
+  const decay = smoothStep(p * 8) * Math.exp(-4.5 * p) * smoothStep((1 - p) * 16);
+  return select(sh < 0.5, lerp(trap, hann, 2 * sh), lerp(hann, decay, 2 * (sh - 0.5)));
+}
+
+function renderStereoGrain(
+  streamL: Signal,
+  streamR: Signal,
+  freezeGate: Signal,
+  freezeOffset: Signal,
+  loopLen: Signal,
+  masterPhase: Signal,
+  position: Signal,
+  rawGrainDur: Signal,
+  pitchRatio: Signal,
+  windowShape: Signal,
+  stereoSpread: Signal,
+  grainIndex: number,
+  numGrains: number,
+  maxSamples: number,
+): SignalBus<3> {
+  const slotRaw = masterPhase + grainIndex / numGrains;
+  const slotPhase = slotRaw - Math.floor(slotRaw);
+  const prevSlot = z1(slotPhase);
+  const started = z1(1);
+  const wrapped = slotPhase < prevSlot;
+  const fire = grainIndex === 0 ? select(wrapped || started < 0.5, 1, 0) : select(wrapped, 1, 0);
+
+  const rndPos = prngOnEdge(fire, 101 + 997 * grainIndex);
+  const rndPan = prngOnEdge(fire, 313 + 1493 * grainIndex);
+
+  const ratio = clamp(pitchRatio, 0.25, 4);
+  const maxDur = Math.max(64, (0.45 * loopLen) / Math.max(ratio, 1));
+  const dur = clamp(rawGrainDur, 64, maxDur);
+  const inc = safeDiv(1, dur, 1 / 64);
+
+  const minD = Math.max(4, dur * Math.max(ratio - 1, 0) + 4);
+  const maxD = Math.max(minD + 2, loopLen - 8 - dur * Math.max(1 - ratio, 0));
+  const jitter = (rndPos * 2 - 1) * 0.02 * (maxD - minD) * (0.25 + 0.75 * stereoSpread);
+  const baseStart = clamp(lerp(minD, maxD, position) + jitter, minD, maxD);
+  const startDelay = select(
+    freezeGate > 0.5,
+    wrapBufferDelay(baseStart + freezeOffset, loopLen),
+    baseStart,
+  );
+
+  const side = grainIndex % 2 === 0 ? -1 : 1;
+  const targetPan = clamp(0.5 + stereoSpread * side * (0.25 + 0.25 * rndPan), 0, 1);
+
+  const st = feedback<6>((prev: SignalBus<6>): SignalBus<6> => {
+    const advPhase = Math.min(1, prev[0] + prev[3]);
+    const advActive = select(prev[5] > 0.5 && advPhase < 0.9999, 1, 0);
+    const rawDelay = prev[1] + (1 - prev[2]);
+    const advDelay = select(
+      freezeGate > 0.5,
+      wrapBufferDelay(rawDelay, loopLen),
+      clamp(rawDelay, 2, Math.max(4, loopLen - 4)),
+    );
+    const trig = fire > 0.5;
+    return bus(
+      select(trig, 0, advPhase),
+      select(trig, startDelay, advDelay),
+      select(trig, ratio, prev[2]),
+      select(trig, inc, prev[3]),
+      select(trig, targetPan, prev[4]),
+      select(trig, 1, advActive),
+    );
+  });
+
+  const sL = delayLinear(streamL, st[1], maxSamples);
+  const sR = delayLinear(streamR, st[1], maxSamples);
+  const env = grainWindow(st[0], windowShape) * st[5];
+  const pan = st[4];
+  // Linear fold-over stereo balance: unity stereo passthrough at pan = 0.5.
+  const gL = select(pan < 0.5, 1, 2 * (1 - pan));
+  const gR = select(pan < 0.5, 2 * pan, 1);
+  return bus((sL * gL + sR * (1 - gR)) * env, (sR * gR + sL * (1 - gL)) * env, st[5]);
+}
+
+function sumGrains(
+  streamL: Signal,
+  streamR: Signal,
+  freezeGate: Signal,
+  freezeOffset: Signal,
+  loopLen: Signal,
+  masterPhase: Signal,
+  position: Signal,
+  rawGrainDur: Signal,
+  pitchRatio: Signal,
+  windowShape: Signal,
+  stereoSpread: Signal,
+  grainIndex: number,
+  numGrains: number,
+  maxSamples: number,
+): SignalBus<3> {
+  const g = renderStereoGrain(
+    streamL,
+    streamR,
+    freezeGate,
+    freezeOffset,
+    loopLen,
+    masterPhase,
+    position,
+    rawGrainDur,
+    pitchRatio,
+    windowShape,
+    stereoSpread,
+    grainIndex,
+    numGrains,
+    maxSamples,
+  );
+  if (grainIndex + 1 >= numGrains) {
+    return g;
+  }
+  const rest = sumGrains(
+    streamL,
+    streamR,
+    freezeGate,
+    freezeOffset,
+    loopLen,
+    masterPhase,
+    position,
+    rawGrainDur,
+    pitchRatio,
+    windowShape,
+    stereoSpread,
+    grainIndex + 1,
+    numGrains,
+    maxSamples,
+  );
+  return bus(g[0] + rest[0], g[1] + rest[1], g[2] + rest[2]);
+}
+
+/** Options for `granular` stereo granular synthesis stage. */
+export interface GranularOpts {
+  readonly position?: Signal;
+  readonly size?: Signal;
+  readonly density?: Signal;
+  readonly pitchSemitones?: Signal;
+  readonly texture?: Signal;
+  readonly stereoSpread?: Signal;
+  readonly freeze?: Signal;
+  readonly mix?: Signal;
+  readonly numGrains?: number;
+  readonly maxMs?: number;
+}
+
+/**
+ * Stereo granular synthesizer over a freezable circular buffer (`freezeBuffer`).
+ *
+ * Unrolls `numGrains` (`1..=8`, default `4`) overlapping stereo grain slots at compile time,
+ * morphs grain windows (`texture`: `0` trapezoid, `0.5` Hann, `1` decaying), normalizes level by
+ * smoothed active grain count (`1 / sqrt(max(active, 1))`), and sizes all delay lines at 192 kHz
+ * (`Math.ceil(maxMs * 192) + 32`, default `maxMs = 1000`).
+ */
+export function granular(opts?: GranularOpts): DspStage<2, 2> {
+  const numGrains = Math.min(8, Math.max(1, Math.round(opts?.numGrains ?? 4)));
+  const safeMaxMs = Math.max(50, opts?.maxMs ?? 1000);
+  const maxSamples = Math.ceil(safeMaxMs * 192) + 32;
+  const posIn = opts?.position ?? 0.35;
+  const sizeIn = opts?.size ?? 0.5;
+  const densIn = opts?.density ?? 0.55;
+  const pitchIn = opts?.pitchSemitones ?? 0;
+  const texIn = opts?.texture ?? 0.5;
+  const spreadIn = opts?.stereoSpread ?? 0.5;
+  const freezeIn = opts?.freeze ?? 0;
+  const mixIn = opts?.mix ?? 1;
+
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const sr = safeSr();
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+    const pos = clamp(safeNum(posIn, 0.35), 0, 1);
+    const sz = clamp(safeNum(sizeIn, 0.5), 0, 1);
+    const dens = clamp(safeNum(densIn, 0.55), 0, 1);
+    const semi = clamp(safeNum(pitchIn, 0), -24, 24);
+    const tex = clamp(safeNum(texIn, 0.5), 0, 1);
+    const spread = clamp(safeNum(spreadIn, 0.5), 0, 1);
+    const m = clamp(safeNum(mixIn, 1), 0, 1);
+
+    const loopLen = Math.round(clamp(safeMaxMs * 0.001 * sr, 256, maxSamples - 32));
+    const fb = freezeBuffer(inL, inR, freezeIn, safeMaxMs, safeMaxMs);
+
+    const grainMs = 18 * Math.pow(320 / 18, sz);
+    const rawGrainDur = clamp(grainMs * 0.001 * sr, 64, Math.max(64, 0.45 * loopLen));
+    const pitchRatio = Math.pow(2, semi / 12);
+
+    const targetOverlap = lerp(0.65, 0.92 * numGrains, dens);
+    const masterInc = clamp(safeDiv(targetOverlap, rawGrainDur * numGrains, 1e-4), 1e-6, 0.08);
+    const masterPhase = feedback((prev: Signal): Signal => {
+      const next = prev + masterInc;
+      return next - Math.floor(next);
+    });
+
+    const summed = sumGrains(
+      fb[0],
+      fb[1],
+      fb[2],
+      fb[3],
+      loopLen,
+      masterPhase,
+      pos,
+      rawGrainDur,
+      pitchRatio,
+      tex,
+      spread,
+      0,
+      numGrains,
+      maxSamples,
+    );
+
+    const cAct = onePoleCoef(25);
+    const activeSmooth = feedback((prev: Signal): Signal => prev * cAct + summed[2] * (1 - cAct));
+    const norm = 1 / Math.sqrt(Math.max(activeSmooth, 1));
+    const wetL = summed[0] * norm;
+    const wetR = summed[1] * norm;
+    return bus(lerp(inL, wetL, m), lerp(inR, wetR, m));
+  };
+}
+
+/**
+ * Stereo looping delay over a freezable buffer (`freezeBuffer`).
+ *
+ * While live (`freeze < 0.5`), acts as a smoothed fractional delay from `10 ms` to `maxMs` (`position`).
+ * While frozen (`freeze >= 0.5`), captures a sub-loop (`position` start, `size` duration) played at
+ * variable speed (`pitchSemitones` in `[-24, 24]`) with crossfaded seams and true `delayLinear` interpolation.
+ */
+export function loopingDelay(
+  position: Signal = 0.35,
+  size: Signal = 0.5,
+  pitchSemitones: Signal = 0,
+  freeze: Signal = 0,
+  mix: Signal = 1,
+  maxMs: number = 1000,
+): DspStage<2, 2> {
+  const safeMaxMs = Math.max(50, maxMs);
+  const maxSamples = Math.ceil(safeMaxMs * 192) + 32;
+
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const sr = safeSr();
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+    const pos = clamp(safeNum(position, 0.35), 0, 1);
+    const sz = clamp(safeNum(size, 0.5), 0, 1);
+    const semi = clamp(safeNum(pitchSemitones, 0), -24, 24);
+    const m = clamp(safeNum(mix, 1), 0, 1);
+
+    const loopLen = Math.round(clamp(safeMaxMs * 0.001 * sr, 256, maxSamples - 32));
+    const fb = freezeBuffer(inL, inR, freeze, safeMaxMs, safeMaxMs);
+    const streamL = fb[0];
+    const streamR = fb[1];
+    const freezeGate = fb[2];
+    const freezeOffset = fb[3];
+    const frozen = freezeGate > 0.5;
+
+    const liveDelayMs = 10 + Math.max(0, safeMaxMs - 10) * pos;
+    const liveDelay = smoothInit(
+      clamp(liveDelayMs * 0.001 * sr, 16, Math.max(32, loopLen - 32)),
+      25,
+    );
+
+    const speed = Math.pow(2, semi / 12);
+    const xfade = clamp(msToSamples(3), 16, 256);
+    const minDur = Math.max(128, 2.5 * xfade);
+    const maxDur = Math.max(minDur + 16, loopLen - xfade - 16);
+    const targetDur = clamp((0.02 + 0.94 * sz * sz * sz) * loopLen, minDur, maxDur);
+    const targetPt = pos * Math.max(8, loopLen - targetDur - xfade - 8) + xfade;
+
+    const loopState = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+      const curDur = select(prev[1] > 1, prev[1], targetDur);
+      const curPt = select(prev[1] > 1, prev[2], targetPt);
+      const advPhase = prev[0] + speed;
+      const wrapped = advPhase >= curDur;
+      const nextPhase = select(wrapped, wrap(advPhase, 0, curDur), advPhase);
+      const nextDur = select(wrapped, targetDur, curDur);
+      const nextPt = select(wrapped, targetPt, curPt);
+      return bus(
+        select(frozen, nextPhase, 0),
+        select(frozen, nextDur, targetDur),
+        select(frozen, nextPt, targetPt),
+      );
+    });
+
+    const phase = loopState[0];
+    const dur = loopState[1];
+    const pt = loopState[2];
+
+    const delayA = wrapBufferDelay(pt + dur - phase + freezeOffset, loopLen);
+    const delayB = wrapBufferDelay(pt - phase + freezeOffset, loopLen);
+    const activeDelayA = select(frozen, delayA, liveDelay);
+
+    const headAL = delayLinear(streamL, activeDelayA, maxSamples);
+    const headAR = delayLinear(streamR, activeDelayA, maxSamples);
+    const headBL = delayLinear(streamL, delayB, maxSamples);
+    const headBR = delayLinear(streamR, delayB, maxSamples);
+
+    const seam = clamp(safeDiv(phase, xfade, 1), 0, 1);
+    const frozenL = lerp(headBL, headAL, seam);
+    const frozenR = lerp(headBR, headAR, seam);
+
+    const wetL = select(frozen, frozenL, headAL);
+    const wetR = select(frozen, frozenR, headAR);
+    return bus(lerp(inL, wetL, m), lerp(inR, wetR, m));
+  };
+}
+
+function readStereoTap(
+  streamL: Signal,
+  streamR: Signal,
+  delaySamples: Signal,
+  gain: Signal,
+  pan: Signal,
+  maxSamples: number,
+): SignalBus<2> {
+  const sL = delayLinear(streamL, delaySamples, maxSamples);
+  const sR = delayLinear(streamR, delaySamples, maxSamples);
+  const p = clamp(safeNum(pan, 0.5), 0, 1);
+  // Linear fold-over stereo pan: unity stereo passthrough at p = 0.5,
+  // folding the attenuated channel into the opposite side toward 0 or 1.
+  const gL = select(p < 0.5, 1, 2 * (1 - p));
+  const gR = select(p < 0.5, 2 * p, 1);
+  return bus((sL * gL + sR * (1 - gR)) * gain, (sR * gR + sL * (1 - gL)) * gain);
+}
+
+/**
+ * Four-tap stereo delay with morphing rhythmic tap ratios (`density`), decaying-to-rising tap
+ * amplitude slope (`size`), alternating linear fold-over stereo panning (`stereoSpread`),
+ * freeze hold (`freeze`), and true `delayLinear` fractional interpolation.
+ */
+export function multitapDelay(
+  position: Signal = 0.35,
+  size: Signal = 0.5,
+  density: Signal = 0.5,
+  stereoSpread: Signal = 0.5,
+  freeze: Signal = 0,
+  mix: Signal = 1,
+  maxMs: number = 1000,
+): DspStage<2, 2> {
+  const safeMaxMs = Math.max(50, maxMs);
+  const maxSamples = Math.ceil(safeMaxMs * 192) + 32;
+
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const sr = safeSr();
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+    const pos = clamp(safeNum(position, 0.35), 0, 1);
+    const sz = clamp(safeNum(size, 0.5), 0, 1);
+    const dens = clamp(safeNum(density, 0.5), 0, 1);
+    const spread = clamp(safeNum(stereoSpread, 0.5), 0, 1);
+    const m = clamp(safeNum(mix, 1), 0, 1);
+
+    const loopLen = Math.round(clamp(safeMaxMs * 0.001 * sr, 256, maxSamples - 32));
+    const fb = freezeBuffer(inL, inR, freeze, safeMaxMs, safeMaxMs);
+    const streamL = fb[0];
+    const streamR = fb[1];
+    const freezeGate = fb[2];
+    const freezeOffset = fb[3];
+    const frozen = freezeGate > 0.5;
+
+    const baseMs = 20 + Math.max(0, safeMaxMs - 20) * pos;
+    const baseDelay = smoothInit(
+      clamp(baseMs * 0.001 * sr, 64, Math.max(80, loopLen - 32)),
+      25,
+    );
+
+    const lowHalf = dens < 0.5;
+    const uLow = dens * 2;
+    const uHigh = (dens - 0.5) * 2;
+    const r1 = select(lowHalf, lerp(0.25, 0.333, uLow), lerp(0.333, 0.167, uHigh));
+    const r2 = select(lowHalf, 0.5, lerp(0.5, 0.333, uHigh));
+    const r3 = select(lowHalf, lerp(0.75, 0.77, uLow), lerp(0.77, 0.667, uHigh));
+
+    const maxLive = Math.max(32, loopLen - 16);
+    const raw1 = Math.max(8, baseDelay * r1);
+    const raw2 = Math.max(12, baseDelay * r2);
+    const raw3 = Math.max(16, baseDelay * r3);
+    const raw4 = Math.max(20, baseDelay);
+
+    const d1 = select(frozen, wrapBufferDelay(raw1 + freezeOffset, loopLen), clamp(raw1, 8, maxLive));
+    const d2 = select(frozen, wrapBufferDelay(raw2 + freezeOffset, loopLen), clamp(raw2, 12, maxLive));
+    const d3 = select(frozen, wrapBufferDelay(raw3 + freezeOffset, loopLen), clamp(raw3, 16, maxLive));
+    const d4 = select(frozen, wrapBufferDelay(raw4 + freezeOffset, loopLen), clamp(raw4, 20, maxLive));
+
+    const w1 = lerp(1.0, 0.45, sz);
+    const w2 = lerp(0.6, 0.68, sz);
+    const w3 = lerp(0.36, 0.86, sz);
+    const w4 = lerp(0.22, 1.0, sz);
+    const norm = 0.82 / Math.sqrt(w1 * w1 + w2 * w2 + w3 * w3 + w4 * w4);
+
+    const t1 = readStereoTap(streamL, streamR, d1, w1 * norm, 0.5 - 0.46 * spread, maxSamples);
+    const t2 = readStereoTap(streamL, streamR, d2, w2 * norm, 0.5 + 0.46 * spread, maxSamples);
+    const t3 = readStereoTap(streamL, streamR, d3, w3 * norm, 0.5 - 0.34 * spread, maxSamples);
+    const t4 = readStereoTap(streamL, streamR, d4, w4 * norm, 0.5 + 0.34 * spread, maxSamples);
+
+    const wetL = t1[0] + t2[0] + t3[0] + t4[0];
+    const wetR = t1[1] + t2[1] + t3[1] + t4[1];
+    return bus(lerp(inL, wetL, m), lerp(inR, wetR, m));
+  };
+}

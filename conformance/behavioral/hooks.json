@@ -1,0 +1,226 @@
+{
+  "cases": [
+    {
+      "id": "std-hooks-ladder-filter-equivalence-and-mod",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { ladderLowpass } from \"gedk/std/filters\";\nimport { useLadderFilter } from \"gedk/std/hooks\";\nimport { octavesToRatio } from \"gedk/std/lfo\";\nfunction LadderHookProbe() {\n  const flt = useLadderFilter({ id: \"flt\", name: \"Ladder\", cutoff: 900, resonance: 0.45, drive: 2.0, passbandComp: 0.3 });\n  useDsp((input: SignalBus<2>): SignalBus<8> => {\n    const st = flt.stage(input);\n    const ref = ladderLowpass<2>(flt.cutoff.value, flt.resonance.value, flt.drive.value, flt.passbandComp.value)(input);\n    const mod = flt.withMod({ cutoffOctaves: 1.0, resonanceMod: 0.1 })(input);\n    const modRef = ladderLowpass<2>(flt.cutoff.value * octavesToRatio(1.0), flt.resonance.value + 0.1, flt.drive.value, flt.passbandComp.value)(input);\n    const proc = flt.process(input);\n    return bus(st[0], st[1], ref[0], ref[1], mod[0], modRef[0], proc.output[0], proc.signals.level);\n  });\n  return <Box width={100} height={80}><Knob param={flt.cutoff} /><Knob param={flt.resonance} /><Knob param={flt.drive} /><Knob param={flt.passbandComp} /></Box>;\n}\nexport default createPlugin(<LadderHookProbe name=\"LadderHookProbe\" inputs={[\"L\", \"R\"]} outputs={[\"StL\", \"StR\", \"RefL\", \"RefR\", \"ModL\", \"ModRefL\", \"ProcL\", \"Level\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "params": {},
+      "stimulus": {
+        "durationMs": 30.0,
+        "channels": [
+          { "kind": "sine", "freqHz": 440.0, "amplitude": 0.5 },
+          { "kind": "sine", "freqHz": 220.0, "amplitude": 0.5 }
+        ]
+      },
+      "expectedProperties": [
+        { "allFinite": true, "peakAbsMax": 2.0, "rms": { "min": 0.15, "max": 1.2 }, "matchesChannel": { "channel": 2, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 2.0, "rms": { "min": 0.15, "max": 1.2 }, "matchesChannel": { "channel": 3, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 2.0 },
+        { "allFinite": true, "peakAbsMax": 2.0 },
+        { "allFinite": true, "peakAbsMax": 2.0, "rms": { "min": 0.15, "max": 1.2 }, "matchesChannel": { "channel": 5, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 2.0 },
+        { "allFinite": true, "matchesChannel": { "channel": 0, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 2.0, "rms": { "min": 0.1, "max": 1.5 } }
+      ],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "std-hooks-plate-reverb-equivalence-and-bypass",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { usePlateReverb } from \"gedk/std/hooks\";\nimport { plateReverb } from \"gedk/std/time\";\nfunction PlateHookProbe() {\n  const wet = usePlateReverb({ id: \"wet\", name: \"Plate\", decay: 0.72, diffusion: 0.625, damp: 0.3, modDepth: 0.5, mix: 0.4 });\n  const dry = usePlateReverb({ id: \"dry\", name: \"Dry\", mix: 0 });\n  useDsp((input: SignalBus<2>): SignalBus<8> => {\n    const st = wet.stage(input);\n    const ref = plateReverb(wet.decay.value, wet.diffusion.value, wet.damp.value, wet.modDepth.value, wet.mix.value)(input);\n    const proc = wet.process(input);\n    const byp = dry.stage(input);\n    return bus(st[0], st[1], ref[0], ref[1], proc.output[0], byp[0] - input[0], byp[1] - input[1], proc.signals.level);\n  });\n  return <Box width={100} height={80}><Knob param={wet.decay} /><Knob param={wet.diffusion} /><Knob param={wet.damp} /><Knob param={wet.modDepth} /><Knob param={wet.mix} /><Knob param={dry.mix} /></Box>;\n}\nexport default createPlugin(<PlateHookProbe name=\"PlateHookProbe\" inputs={[\"L\", \"R\"]} outputs={[\"StL\", \"StR\", \"RefL\", \"RefR\", \"ProcL\", \"BypL\", \"BypR\", \"Level\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "params": {},
+      "stimulus": {
+        "durationMs": 40.0,
+        "channels": [
+          { "kind": "sine", "freqHz": 330.0, "amplitude": 0.5 },
+          { "kind": "sine", "freqHz": 440.0, "amplitude": 0.5 }
+        ]
+      },
+      "expectedProperties": [
+        { "allFinite": true, "peakAbsMax": 4.0, "rms": { "min": 0.1, "max": 2.0 }, "matchesChannel": { "channel": 2, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 4.0, "rms": { "min": 0.1, "max": 2.0 }, "matchesChannel": { "channel": 3, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 4.0 },
+        { "allFinite": true, "peakAbsMax": 4.0 },
+        { "allFinite": true, "matchesChannel": { "channel": 0, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 1e-12 },
+        { "allFinite": true, "peakAbsMax": 1e-12 },
+        { "allFinite": true, "peakAbsMax": 4.0 }
+      ],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "std-hooks-ensemble-equivalence-symmetry-and-bypass",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { useEnsemble } from \"gedk/std/hooks\";\nimport { ensemble } from \"gedk/std/time\";\nfunction EnsembleHookProbe() {\n  const ens = useEnsemble({ id: \"ens\", name: \"Ens\", depth: 0.65, rateScale: 1.25, mix: 0.5 });\n  const dry = useEnsemble({ id: \"dry\", name: \"Dry\", mix: 0 });\n  useDsp((input: SignalBus<2>): SignalBus<8> => {\n    const st = ens.stage(input);\n    const ref = ensemble(ens.depth.value, ens.rateScale.value, ens.mix.value)(input);\n    const proc = ens.process(input);\n    const byp = dry.stage(input);\n    return bus(st[0], st[1], ref[0], ref[1], proc.output[0], byp[0] - input[0], byp[1] - input[1], proc.signals.level);\n  });\n  return <Box width={100} height={80}><Knob param={ens.depth} /><Knob param={ens.rateScale} /><Knob param={ens.mix} /><Knob param={dry.mix} /></Box>;\n}\nexport default createPlugin(<EnsembleHookProbe name=\"EnsembleHookProbe\" inputs={[\"L\", \"R\"]} outputs={[\"StL\", \"StR\", \"RefL\", \"RefR\", \"ProcL\", \"BypL\", \"BypR\", \"Level\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "params": {},
+      "stimulus": {
+        "durationMs": 40.0,
+        "channels": [
+          { "kind": "sine", "freqHz": 440.0, "amplitude": 0.6 },
+          { "kind": "sine", "freqHz": 440.0, "amplitude": 0.6 }
+        ]
+      },
+      "expectedProperties": [
+        { "allFinite": true, "peakAbsMax": 1.2, "rms": { "min": 0.15, "max": 0.65 }, "matchesChannel": { "channel": 2, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 1.2, "matchesChannel": { "channel": 0, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 1.2 },
+        { "allFinite": true, "peakAbsMax": 1.2, "matchesChannel": { "channel": 2, "tolerance": 1e-9 } },
+        { "allFinite": true, "matchesChannel": { "channel": 0, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 1e-12 },
+        { "allFinite": true, "peakAbsMax": 1e-12 },
+        { "allFinite": true, "peakAbsMax": 1.2 }
+      ],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "std-hooks-granular-equivalence-and-bypass",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { useGranular } from \"gedk/std/hooks\";\nimport { granular } from \"gedk/std/texture\";\nfunction GranularHookProbe() {\n  const gr = useGranular({ id: \"gr\", name: \"Grain\", position: 0.25, size: 0.35, density: 0.65, pitch: 5, texture: 0.5, spread: 0.4, freeze: 0, mix: 0.75, numGrains: 2, maxMs: 120 });\n  const dry = useGranular({ id: \"dry\", name: \"Dry\", mix: 0, numGrains: 2, maxMs: 120 });\n  useDsp((input: SignalBus<2>): SignalBus<7> => {\n    const st = gr.stage(input);\n    const ref = granular({\n      position: gr.position.value,\n      size: gr.size.value,\n      density: gr.density.value,\n      pitchSemitones: gr.pitch.value,\n      texture: gr.texture.value,\n      stereoSpread: gr.spread.value,\n      freeze: gr.freeze.value,\n      mix: gr.mix.value,\n      numGrains: 2,\n      maxMs: 120,\n    })(input);\n    const proc = gr.process(input);\n    const byp = dry.stage(input);\n    return bus(st[0], st[1], ref[0], ref[1], proc.output[0], byp[0] - input[0], byp[1] - input[1]);\n  });\n  return <Box width={100} height={80}><Knob param={gr.position} /><Knob param={gr.size} /><Knob param={gr.density} /><Knob param={gr.pitch} /><Knob param={gr.texture} /><Knob param={gr.spread} /><Knob param={gr.freeze} /><Knob param={gr.mix} /><Knob param={dry.mix} /></Box>;\n}\nexport default createPlugin(<GranularHookProbe name=\"GranularHookProbe\" inputs={[\"L\", \"R\"]} outputs={[\"StL\", \"StR\", \"RefL\", \"RefR\", \"ProcL\", \"BypL\", \"BypR\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "params": {},
+      "stimulus": {
+        "durationMs": 50.0,
+        "channels": [
+          { "kind": "sine", "freqHz": 440.0, "amplitude": 0.7 },
+          { "kind": "sine", "freqHz": 330.0, "amplitude": 0.7 }
+        ]
+      },
+      "expectedProperties": [
+        { "allFinite": true, "peakAbsMax": 2.0, "rms": { "min": 0.1, "max": 1.2 }, "matchesChannel": { "channel": 2, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 2.0, "rms": { "min": 0.1, "max": 1.2 }, "matchesChannel": { "channel": 3, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 2.0 },
+        { "allFinite": true, "peakAbsMax": 2.0 },
+        { "allFinite": true, "matchesChannel": { "channel": 0, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 1e-12 },
+        { "allFinite": true, "peakAbsMax": 1e-12 }
+      ],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "std-hooks-granular-freeze-sustain-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp, useParam } from \"gedk/std\";\nimport { useGranular } from \"gedk/std/hooks\";\nfunction GranularHookFreezeProbe() {\n  const gr = useGranular({ id: \"gr\", name: \"Grain\", position: 0.3, size: 0.25, density: 0.7, pitch: 0, texture: 0.5, spread: 0.5, freeze: 0, mix: 1, numGrains: 4, maxMs: 50 });\n  const gate = useParam({ id: \"gate\", name: \"Gate\", default: 1, min: 0, max: 1, step: 1 });\n  useDsp((input: SignalBus<2>, p: { gate: Signal }): SignalBus<2> => {\n    const gated = bus(input[0] * p.gate, input[1] * p.gate);\n    return gr.stage(gated);\n  }, { gate });\n  return <Box width={100} height={80}><Knob param={gr.freeze} /><Knob param={gate} /></Box>;\n}\nexport default createPlugin(<GranularHookFreezeProbe name=\"GranularHookFreezeProbe\" inputs={[\"L\", \"R\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": { "gr.freeze": 0.0, "gate": 1.0 },
+      "paramScript": [
+        { "frame": 2600, "param": "gr.freeze", "value": 1.0 },
+        { "frame": 3000, "param": "gate", "value": 0.0 }
+      ],
+      "stimulus": {
+        "frames": 7000,
+        "channels": [
+          { "kind": "sine", "freqHz": 440.0, "amplitude": 0.8 },
+          { "kind": "sine", "freqHz": 440.0, "amplitude": 0.8 }
+        ]
+      },
+      "expectedProperties": [
+        { "allFinite": true, "peakAbsMax": 2.0, "rms": { "min": 0.15, "max": 1.2, "startFrame": 3600, "endFrame": 7000 } },
+        { "allFinite": true, "peakAbsMax": 2.0, "rms": { "min": 0.15, "max": 1.2, "startFrame": 3600, "endFrame": 7000 } }
+      ],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "std-hooks-function-generator-equivalence-and-modes",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { useFunctionGenerator } from \"gedk/std/hooks\";\nimport { functionGenerator } from \"gedk/std/modulation\";\nfunction FnGenHookProbe() {\n  const fgLoop = useFunctionGenerator({ id: \"loop\", name: \"Loop\", rise: 8, fall: 12, shape: 0.35, mode: 2 });\n  const fgOne = useFunctionGenerator({ id: \"one\", name: \"OneShot\", rise: 4, fall: 8, shape: 0.5, mode: 0 });\n  useDsp((input: SignalBus<1>): SignalBus<8> => {\n    const loopOut = fgLoop.outputs(0);\n    const loopRef = functionGenerator(fgLoop.rise.value, fgLoop.fall.value, fgLoop.shape.value, fgLoop.mode.value, 0);\n    const loopSig = fgLoop.signal(0);\n    const loopProc = fgLoop.process(bus(0));\n    const oneSt = fgOne.stage(input);\n    const oneRef = functionGenerator(fgOne.rise.value, fgOne.fall.value, fgOne.shape.value, fgOne.mode.value, input[0]);\n    return bus(loopOut[0], loopRef[0], loopOut[2], loopRef[2], loopSig, loopProc.output[0], oneSt[0], oneRef[0]);\n  });\n  return <Box width={100} height={80}><Knob param={fgLoop.rise} /><Knob param={fgLoop.fall} /><Knob param={fgLoop.shape} /><Knob param={fgLoop.mode} /><Knob param={fgOne.rise} /><Knob param={fgOne.fall} /><Knob param={fgOne.mode} /></Box>;\n}\nexport default createPlugin(<FnGenHookProbe name=\"FnGenHookProbe\" inputs={[\"Trig\"]} outputs={[\"LoopOut\", \"LoopRef\", \"LoopEoc\", \"LoopRefEoc\", \"LoopSig\", \"LoopProc\", \"OneOut\", \"OneRef\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "params": {},
+      "stimulus": {
+        "durationMs": 45.0,
+        "channels": [
+          { "kind": "step", "amplitude": 1.0, "offset": 4 }
+        ]
+      },
+      "expectedProperties": [
+        { "allFinite": true, "peakAbsMax": 1.0001, "rms": { "min": 0.35, "max": 0.75 }, "matchesChannel": { "channel": 1, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 1.0001 },
+        { "allFinite": true, "peakAbsMax": 1.0001, "matchesChannel": { "channel": 3, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 1.0001 },
+        { "allFinite": true, "matchesChannel": { "channel": 0, "tolerance": 1e-9 } },
+        { "allFinite": true, "matchesChannel": { "channel": 0, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 1.0001, "rms": { "min": 0.15, "max": 0.5 }, "silentAfter": { "ms": 20.0, "threshold": 1e-9 }, "matchesChannel": { "channel": 7, "tolerance": 1e-9 } },
+        { "allFinite": true, "peakAbsMax": 1.0001 }
+      ],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "std-hooks-adversarial-params-all-finite",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport {\n  useEnsemble,\n  useFunctionGenerator,\n  useGranular,\n  useLadderFilter,\n  usePlateReverb,\n} from \"gedk/std/hooks\";\nfunction HooksAdversarialProbe() {\n  const lad = useLadderFilter({ id: \"lad\" });\n  const plt = usePlateReverb({ id: \"plt\" });\n  const ens = useEnsemble({ id: \"ens\" });\n  const grn = useGranular({ id: \"grn\", numGrains: 2, maxMs: 80 });\n  const fg = useFunctionGenerator({ id: \"fg\" });\n  useDsp((input: SignalBus<2>): SignalBus<6> => {\n    const a = lad.stage(input);\n    const b = plt.stage(input);\n    const c = ens.stage(input);\n    const d = grn.stage(input);\n    const e = fg.outputs(input[0]);\n    return bus(a[0], b[0], c[0], d[0], e[0], e[2]);\n  });\n  return <Box width={100} height={80}><Knob param={lad.cutoff} /><Knob param={plt.decay} /><Knob param={ens.depth} /><Knob param={grn.position} /><Knob param={fg.rise} /></Box>;\n}\nexport default createPlugin(<HooksAdversarialProbe name=\"HooksAdversarialProbe\" inputs={[\"L\", \"R\"]} outputs={[\"Lad\", \"Plt\", \"Ens\", \"Grn\", \"FgOut\", \"FgEoc\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "params": {},
+      "paramScript": [
+        { "frame": 10, "param": "lad.cutoff", "value": "NaN" },
+        { "frame": 10, "param": "lad.resonance", "value": "Infinity" },
+        { "frame": 10, "param": "lad.drive", "value": "-Infinity" },
+        { "frame": 10, "param": "lad.passband_comp", "value": 1e9 },
+        { "frame": 10, "param": "plt.decay", "value": "Infinity" },
+        { "frame": 10, "param": "plt.diffusion", "value": "NaN" },
+        { "frame": 10, "param": "plt.damp", "value": -1e9 },
+        { "frame": 10, "param": "plt.mod_depth", "value": "NaN" },
+        { "frame": 10, "param": "plt.mix", "value": 1e9 },
+        { "frame": 20, "param": "ens.depth", "value": "NaN" },
+        { "frame": 20, "param": "ens.rate_scale", "value": "Infinity" },
+        { "frame": 20, "param": "ens.mix", "value": "-Infinity" },
+        { "frame": 20, "param": "grn.position", "value": "NaN" },
+        { "frame": 20, "param": "grn.size", "value": "-Infinity" },
+        { "frame": 20, "param": "grn.density", "value": 1e9 },
+        { "frame": 20, "param": "grn.pitch", "value": "Infinity" },
+        { "frame": 20, "param": "grn.texture", "value": "NaN" },
+        { "frame": 20, "param": "grn.spread", "value": -1e9 },
+        { "frame": 20, "param": "grn.freeze", "value": "NaN" },
+        { "frame": 20, "param": "grn.mix", "value": "Infinity" },
+        { "frame": 30, "param": "fg.rise", "value": "NaN" },
+        { "frame": 30, "param": "fg.fall", "value": "-Infinity" },
+        { "frame": 30, "param": "fg.shape", "value": "Infinity" },
+        { "frame": 30, "param": "fg.mode", "value": 1e9 }
+      ],
+      "stimulus": {
+        "frames": 128,
+        "channels": [
+          { "kind": "sine", "freqHz": 440.0, "amplitude": 0.7 },
+          { "kind": "noise", "seed": 77, "amplitude": 0.7 }
+        ]
+      },
+      "expectedProperties": [
+        { "allFinite": true },
+        { "allFinite": true },
+        { "allFinite": true },
+        { "allFinite": true },
+        { "allFinite": true },
+        { "allFinite": true }
+      ],
+      "tolerance": 1e-6
+    }
+  ]
+}

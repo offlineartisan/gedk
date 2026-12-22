@@ -1,0 +1,283 @@
+[package]
+name = "gedk-platform"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+rust-version.workspace = true
+publish = false
+description = "gedk pure-Rust MIT platform layer: native windows, input, IME, complex text shaping, AccessKit accessibility bridges, Scene IR, and unified renderer traits"
+
+[features]
+default = ["accessibility", "wayland", "x11"]
+wayland = ["dep:wayland-client", "dep:wayland-protocols", "dep:kbvm", "dep:zbus", "dep:futures-lite", "dep:async-io", "dep:async-channel"]
+x11 = ["dep:x11rb", "dep:xim", "dep:kbvm", "dep:zbus", "dep:futures-lite", "dep:async-io", "dep:async-channel"]
+# Expose the pure-Rust XKB/Compose API independently of windowing.
+rust-xkb = ["dep:kbvm"]
+accessibility = [
+    "dep:zbus",
+    "dep:futures-lite",
+    "dep:async-io",
+    "dep:async-channel",
+    "dep:accesskit",
+    "dep:accesskit_consumer",
+    "dep:accesskit_unix",
+    "dep:accesskit_windows",
+    "dep:accesskit_macos",
+]
+
+[dependencies]
+accesskit = { version = "0.25.1", optional = true }
+accesskit_consumer = { version = "0.39", optional = true }
+bitflags = "2"
+thiserror = "2"
+zune-inflate = { version = "0.2", default-features = false, features = ["zlib", "std"] }
+zune-png = "0.5"
+harfrust = "0.12"
+zeno = "0.3"
+skrifa = "0.44"
+icu_segmenter = "2.4"
+unicode-bidi = "0.3"
+unicode-script = "0.5"
+unicode-general-category = "1"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+fontconfig-parser = "0.5.9"
+roxmltree = "0.21"
+kbvm = { optional = true, version = "=0.2.0", default-features = false, features = ["compose"] }
+wayland-client = { optional = true, version = "0.31", default-features = false }
+wayland-protocols = { optional = true, version = "0.32", default-features = false, features = ["client", "staging", "unstable"] }
+x11rb = { optional = true, version = "0.14", default-features = false, features = [
+    "randr",
+    "xinput",
+    "xfixes",
+    "xkb",
+    "sync",
+    "shape",
+    "shm",
+    "present",
+    "dri3",
+    "render",
+    "resource_manager",
+    "cursor",
+] }
+xim = { optional = true, version = "0.6", default-features = false, features = ["x11rb-client"] }
+zbus = { optional = true, version = "5.19", default-features = false, features = ["async-io"] }
+futures-lite = { version = "2", optional = true }
+async-io = { version = "2", optional = true }
+async-channel = { version = "2", optional = true }
+accesskit_unix = { version = "0.24", optional = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+roxmltree = "0.21"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+accesskit_windows = { version = "0.35", optional = true }
+# Required by the absolute windows_core paths emitted by #[implement(IFileDialogEvents)].
+windows-core = "0.62"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_DirectWrite",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_OpenGL", "Win32_Graphics_Dwm",
+    "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_System_Memory",
+    "Win32_System_DataExchange", "Win32_System_Power", "Win32_System_Registry",
+    "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Input_Ime", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_Security", "Win32_UI_Accessibility",
+] }
+
+
+[dev-dependencies]
+gedk-renderer = { path = "../gedk-renderer" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+libloading = "0.8"
+
+[[example]]
+name = "demo"
+path = "examples/demo.rs"
+
+[[test]]
+name = "accessibility_always"
+required-features = ["accessibility"]
+
+[[test]]
+name = "handle_validation"
+required-features = ["accessibility"]
+
+[[test]]
+name = "macos_live_accessibility"
+required-features = ["accessibility"]
+harness = false
+
+[[test]]
+name = "macos_live_window_and_popup"
+harness = false
+
+[[test]]
+name = "macos_live_hosted_embedding"
+harness = false
+
+[[test]]
+name = "multi_binary_cdylib_live"
+harness = false
+
+[[test]]
+name = "windows_live_accessibility"
+required-features = ["accessibility"]
+
+[[test]]
+name = "windows_wine_accessibility"
+required-features = ["accessibility"]
+
+[[test]]
+name = "parity_a11y"
+required-features = ["accessibility"]
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Variant",
+    "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+accesskit_macos = { version = "0.27", optional = true }
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSArray",
+    "NSAttributedString",
+    "NSAutoreleasePool",
+    "NSCharacterSet",
+    "NSData",
+    "NSDate",
+    "NSDictionary",
+    "NSGeometry",
+    "NSNotification",
+    "NSObjCRuntime",
+    "NSObject",
+    "NSRange",
+    "NSRunLoop",
+    "NSString",
+    "NSThread",
+    "NSURL",
+    "NSUserDefaults",
+    "NSValue",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "objc2-core-foundation",
+    "objc2-quartz-core",
+    "NSAccessibility",
+    "NSAppearance",
+    "NSApplication",
+    "NSBitmapImageRep",
+    "NSColor",
+    "NSColorSpace",
+    "NSCursor",
+    "NSDragging",
+    "NSEvent",
+    "NSGraphics",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSMenu",
+    "NSMenuItem",
+    "NSOpenGL",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSPasteboard",
+    "NSPasteboardItem",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSSavePanel",
+    "NSScreen",
+    "NSTextInputClient",
+    "NSTextInputContext",
+    "NSTrackingArea",
+    "NSView",
+    "NSWindow",
+    "NSWindowRestoration",
+    "NSWorkspace",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+    "CFData",
+    "CFString",
+] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+    "std",
+    "libc",
+    "CGDirectDisplay",
+    "CGDisplayConfiguration",
+    "CGError",
+    "CGEvent",
+    "CGEventTypes",
+    "CGGeometry",
+    "CGRemoteOperation",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-metal",
+    "CALayer",
+    "CAMetalLayer",
+] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std",
+    "MTLDevice",
+    "MTLPixelFormat",
+] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSAutoreleasePool",
+    "NSDate",
+    "NSError",
+    "NSObjCRuntime",
+    "NSObject",
+    "NSRunLoop",
+    "NSString",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-metal",
+    "CALayer",
+    "CAMetalLayer",
+] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std",
+    "MTLDevice",
+    "MTLPixelFormat",
+] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "UIInterface",
+    "UIPasteboard",
+    "UIScreen",
+    "UITraitCollection",
+] }
+
+[[test]]
+name = "rust_seam_lifecycle"
+required-features = ["accessibility"]

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Instrument panels · gedk</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --line: var(--border, light-dark(#d6d6d3, #424245));
+  --quiet: var(--muted-foreground, light-dark(#565957, #b9bdc1));
+  --ink: var(--foreground, light-dark(#20231f, #f3f3ef));
+}
+* { box-sizing: border-box }
+body { margin: 0; color: var(--ink); font: 14px/1.4 var(--font-sans, system-ui, sans-serif) }
+main { max-width: 1280px; margin: auto; padding-block: 10px 14px }
+nav, .controls, footer, .options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px }
+nav, footer { justify-content: space-between }
+button, select, a { font: inherit; color: inherit; cursor: pointer }
+button, select { background: transparent; border: none; padding: 0; min-height: 36px }
+button { font-weight: 550; color: var(--quiet) }
+button:hover, button[aria-pressed=true], a:hover { color: var(--ink) }
+:focus-visible { outline: 2px solid var(--ring, #3586dc); outline-offset: 2px }
+select { border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px; font-size: 13px }
+option { background: Canvas; color: CanvasText }
+.controls { gap: 20px }
+.controls button { border-block: 2px solid transparent }
+.controls button[aria-pressed=true] { border-bottom-color: currentColor }
+#stage { margin: 14px 0 0; overflow: auto }
+#panel { display: block; margin: auto; height: auto; max-width: 100% }
+footer { margin: 10px 0 16px; font-size: 13px; color: var(--quiet); min-height: 22px }
+footer a { text-underline-offset: 3px }
+#readout { font: 12px/1.5 var(--font-mono, monospace) }
+#styles { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: clamp(6px,1.6vw,20px); border-top: 1px solid var(--line); padding-top: 16px }
+#styles button { align-self: start; font-size: 13px }
+#styles img { display: block; width: 100%; margin-bottom: 8px }
+#styles button[aria-pressed=true] img { outline: 2px solid currentColor; outline-offset: 2px }
+#styles button:not([aria-pressed=true]):hover img { outline: 1px solid currentColor; outline-offset: 2px }
+abbr { text-decoration: none; display: none }
+@media (max-width: 600px) {
+  .controls, .options { width: 100%; justify-content: space-between }
+  .options select:first-child { flex: 1 }
+  #styles { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  #styles button { font-size: 11px }
+  #styles span { display: none }
+  abbr { display: inline }
+}
+</style>
+</head>
+<body>
+<main aria-label="Instrument panel studies">
+  <nav aria-label="Panel selection">
+    <div class="controls" role="group" aria-label="Instrument">
+      <button data-product="voicing">Voicing</button>
+      <button data-product="spool">Spool</button>
+      <button data-product="calltime">Calltime</button>
+    </div>
+    <div class="options">
+      <select id="format" aria-label="Panel format">
+        <option value="studies">Full study</option>
+        <option value="window" selected>Plugin window</option>
+        <option value="live">Live device</option>
+        <optgroup label="Desktop app">
+          <option value="linux">Linux window</option>
+          <option value="macos">macOS window</option>
+          <option value="windows">Windows window</option>
+        </optgroup>
+      </select>
+      <select id="zoom" aria-label="Magnification">
+        <option value="fit">Fit</option>
+        <option>100%</option><option>125%</option><option>150%</option><option>200%</option>
+      </select>
+    </div>
+  </nav>
+  <div id="stage" tabindex="0" role="region" aria-label="Panel detail"><img id="panel" alt=""></div>
+  <footer>
+    <output id="readout"></output>
+    <div id="links" class="options"><a id="board">Open artboard</a><a id="png" download>Save PNG</a></div>
+  </footer>
+  <div id="styles" role="group" aria-label="Design influence">
+    <button data-maker="roland"><img alt="">Roland</button>
+    <button data-maker="moog"><img alt="">Moog</button>
+    <button data-maker="yamaha"><img alt="">Yamaha</button>
+    <button data-maker="te" aria-label="Teenage Engineering"><img alt=""><span>Teenage Engineering</span><abbr title="Teenage Engineering">TE</abbr></button>
+    <button data-maker="buchla"><img alt="">Buchla</button>
+  </div>
+</main>
+<script src="systems.js"></script>
+<script>
+const embedded = null;
+const byId = id => document.getElementById(id);
+for (const [slug, [name]] of [...Object.entries(audioSystems), ...Object.entries(desktopSystems)]) {
+  const button = document.createElement('button');
+  button.dataset.maker = slug;
+  const image = new Image();
+  image.alt = '';
+  button.append(image, name);
+  byId('styles').append(button);
+}
+const desktopFormat = () => ['linux', 'macos', 'windows'].includes(format.value);
+// Desktop formats show only the desktop systems; the instrument formats never show them.
+const offered = slug => desktopFormat() ? slug in desktopSystems
+  : !(slug in desktopSystems) && !(format.value === 'studies' && slug in audioSystems);
+const makers = [...document.querySelectorAll('[data-maker]')];
+const products = [...document.querySelectorAll('[data-product]')];
+const format = byId('format'), zoom = byId('zoom'), panel = byId('panel');
+if (embedded) byId('links').remove();
+function stem(maker, product) {
+  if (maker === 'roland' && product === 'voicing' && format.value === 'studies') return 'Main';
+  return maker + '-' + product + (format.value === 'studies' ? '' : '-' + format.value);
+}
+const imagePath = key => embedded ? embedded[key] : 'previews/' + key + '.png';
+function magnify() {
+  panel.style.maxWidth = zoom.value === 'fit' ? '100%' : 'none';
+  panel.style.width = zoom.value !== 'fit'
+    ? Number(panel.getAttribute('width')) * parseInt(zoom.value) / 100 + 'px' : panel.getAttribute('width') + 'px';
+  byId('stage').scrollTo(0, 0);
+}
+function show(maker, product) {
+  const activeMaker = makers.find(el => el.dataset.maker === maker && offered(maker))
+    || makers.find(el => offered(el.dataset.maker) && (desktopFormat() || el.dataset.maker === 'buchla'));
+  const activeProduct = products.find(el => el.dataset.product === product) || products[0];
+  maker = activeMaker.dataset.maker;
+  product = activeProduct.dataset.product;
+  for (const el of makers) {
+    el.hidden = !offered(el.dataset.maker);
+    if (el.hidden) continue;
+    el.setAttribute('aria-pressed', el === activeMaker);
+    el.querySelector('img').src = imagePath(stem(el.dataset.maker, product));
+    el.onclick = () => show(el.dataset.maker, product);
+  }
+  for (const el of products) {
+    el.setAttribute('aria-pressed', el === activeProduct);
+    el.onclick = () => show(maker, el.dataset.product);
+  }
+  format.onchange = () => show(maker, product);
+  const key = stem(maker, product);
+  const name = activeMaker.getAttribute('aria-label') || activeMaker.textContent;
+  // Editor and Live boards are shrink-wrapped around their controls.
+  const [w, h] = format.value === 'studies' ? [1280, 720] : boardSizes[key];
+  panel.width = w;
+  panel.height = h;
+  const style = maker in desktopSystems ? name + ' · after ' + desktopSystems[maker][2]
+    : maker in audioSystems ? name : 'After ' + name;
+  panel.alt = activeProduct.textContent + ' · ' + format.selectedOptions[0].text + ' · ' + style;
+  panel.src = imagePath(key);
+  byId('readout').textContent = style + ' · ' + w + ' × ' + h;
+  magnify();
+  if (!embedded) {
+    byId('board').href = 'project/' + key + '.dc.html';
+    byId('png').href = panel.src;
+    history.replaceState(null, '', '#' + [maker, product, format.value].join('/'));
+  }
+}
+function loadSelection() {
+  const [maker, product, size] = location.hash.slice(1).split('/');
+  format.value = ['window','studies','live','linux','macos','windows'].includes(size) ? size : 'window';
+  show(maker, product);
+}
+zoom.onchange = magnify;
+window.onhashchange = loadSelection;
+loadSelection();
+</script>
+</body>
+</html>

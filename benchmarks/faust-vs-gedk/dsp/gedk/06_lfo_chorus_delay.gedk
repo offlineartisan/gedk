@@ -1,0 +1,43 @@
+// 06: Stereo LFO-modulated fractional linear-interpolated feedback chorus/delay.
+import { bus, createPlugin, delay, feedback, host, select, useDsp, useParam } from "gedk/std";
+
+function delayLin255(x: Signal, d: Signal): Signal {
+  const i0 = Math.floor(d);
+  const frac = d - i0;
+  const s0 = delay(x, i0, 255);
+  const s1 = delay(x, i0 + 1, 255);
+  return s0 + (s1 - s0) * frac;
+}
+
+function LfoChorusDelay() {
+  const lfoRate = useParam({ id: "lfoRate", name: "LFO Rate (Hz)", default: 1.5, min: 0.1, max: 12.0, step: 0.05 });
+  const fb = useParam({ id: "fb", name: "Feedback", default: 0.45, min: 0.0, max: 0.85, step: 0.01 });
+  const mix = useParam({ id: "mix", name: "Mix", default: 0.5, min: 0.0, max: 1.0, step: 0.01 });
+
+  useDsp(
+    (input: SignalBus<2>, p: { lfoRate: Signal; fb: Signal; mix: Signal }): SignalBus<2> => {
+      const inc = Math.min(Math.max(p.lfoRate / host.sampleRate, 0), 0.25);
+      const phase = feedback((prev: Signal): Signal => {
+        const adv = prev + inc;
+        return select(adv >= 1, adv - 1, adv);
+      });
+      const angle = 2 * Math.PI * phase;
+      const lfoL = 0.5 + 0.5 * Math.sin(angle);
+      const lfoR = 0.5 + 0.5 * Math.cos(angle);
+      const tapL = 64 + 64 * lfoL;
+      const tapR = 80 + 48 * lfoR;
+      const wetL = feedback((prev: Signal): Signal => delayLin255(input[0] + prev * p.fb, tapL));
+      const wetR = feedback((prev: Signal): Signal => delayLin255(input[1] + prev * p.fb, tapR));
+      const dry = 1 - p.mix;
+      return bus(input[0] * dry + wetL * p.mix, input[1] * dry + wetR * p.mix);
+    },
+    { lfoRate, fb, mix },
+  );
+  return null;
+}
+
+export default createPlugin(LfoChorusDelay, {
+  name: "LFO Chorus Delay",
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

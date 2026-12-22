@@ -1,0 +1,58 @@
+// 07: 4x4 Hadamard Feedback Delay Network (FDN) reverb with 1-pole HF damping.
+import { bus, createPlugin, delay, feedback, useDsp, useParam } from "gedk/std";
+
+function FdnReverb() {
+  const decay = useParam({ id: "decay", name: "Decay Gain", default: 0.48, min: 0.0, max: 0.85, step: 0.01 });
+  const damp = useParam({ id: "damp", name: "HF Damping", default: 0.30, min: 0.0, max: 0.85, step: 0.01 });
+  const mix = useParam({ id: "mix", name: "Mix", default: 0.40, min: 0.0, max: 1.0, step: 0.01 });
+
+  useDsp(
+    (input: SignalBus<2>, p: { decay: Signal; damp: Signal; mix: Signal }): SignalBus<2> => {
+      const inL = input[0];
+      const inR = input[1];
+      const mono = 0.5 * (inL + inR);
+      const keep = 1 - p.damp;
+
+      const fdn = feedback<8>((prev: SignalBus<8>): SignalBus<8> => {
+        const y0 = prev[0];
+        const y1 = prev[1];
+        const y2 = prev[2];
+        const y3 = prev[3];
+
+        const t0 = y0 + y1;
+        const t1 = y0 - y1;
+        const t2 = y2 + y3;
+        const t3 = y2 - y3;
+        const m0 = 0.5 * (t0 + t2);
+        const m1 = 0.5 * (t1 + t3);
+        const m2 = 0.5 * (t0 - t2);
+        const m3 = 0.5 * (t1 - t3);
+
+        const lp0 = prev[4] * p.damp + m0 * keep;
+        const lp1 = prev[5] * p.damp + m1 * keep;
+        const lp2 = prev[6] * p.damp + m2 * keep;
+        const lp3 = prev[7] * p.damp + m3 * keep;
+
+        const d0 = delay(inL + p.decay * lp0, 149, 511);
+        const d1 = delay(inR + p.decay * lp1, 211, 511);
+        const d2 = delay(mono + p.decay * lp2, 263, 511);
+        const d3 = delay(mono + p.decay * lp3, 317, 511);
+
+        return bus(d0, d1, d2, d3, lp0, lp1, lp2, lp3);
+      });
+
+      const wetL = 0.5 * (fdn[0] + fdn[2]);
+      const wetR = 0.5 * (fdn[1] + fdn[3]);
+      const dry = 1 - p.mix;
+      return bus(inL * dry + wetL * p.mix, inR * dry + wetR * p.mix);
+    },
+    { decay, damp, mix },
+  );
+  return null;
+}
+
+export default createPlugin(FdnReverb, {
+  name: "FDN Reverb",
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

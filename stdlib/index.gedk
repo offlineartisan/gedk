@@ -1,0 +1,55 @@
+/**
+ * Barrel re-export of the entire `gedk/std` functional DSP standard library,
+ * composable UI hooks, drop-in control strips, and complete instruments.
+ */
+
+export * from "./math.gedk";
+export * from "./combinators.gedk";
+export * from "./osc.gedk";
+export * from "./synthesis.gedk";
+export * from "./lfo.gedk";
+export * from "./envelopes.gedk";
+export * from "./modulation.gedk";
+export * from "./filters.gedk";
+export * from "./distortion.gedk";
+export * from "./time.gedk";
+export * from "./texture.gedk";
+export * from "./dynamics.gedk";
+export * from "./physical.gedk";
+export * from "./instruments.gedk";
+export * from "./hooks.gedk";
+
+type _AudioAsset = AudioAsset;
+type _AudioAssetOptions = AudioAssetOptions;
+type _FftMagnitudeOptions = FftMagnitudeOptions;
+type _FftWindow = FftWindow;
+export type {
+  _AudioAsset as AudioAsset,
+  _AudioAssetOptions as AudioAssetOptions,
+  _FftMagnitudeOptions as FftMagnitudeOptions,
+  _FftWindow as FftWindow,
+};
+
+/**
+ * Deterministic functional spectral analysis producing `size / 2` magnitude bins
+ * (omitting Nyquist) ready to feed `<SpectrumDisplay>`.
+ */
+export function fftMagnitude(signal: Signal, opts: FftMagnitudeOptions): SignalBuffer {
+  return ringBuffer(signal, opts.size);
+}
+
+/**
+ * Declares a self-contained compile-time validated WAV or AIFF audio asset resolved
+ * relative to the declaring `.gedk` module.
+ */
+export function useAudioAsset(_path: string, _opts?: AudioAssetOptions): AudioAsset {
+  return { length: 0, sampleRate: 0, channels: 0, __gedkAudioAsset: true };
+}
+
+/**
+ * Bounds-checked, frame-indexed sample lookup into a compile-time `AudioAsset`
+ * (`channel` defaults to `0`). Out-of-range or non-finite indices return `0`.
+ */
+export function audioTable(_asset: AudioAsset, _frame: Signal, _channel: Signal = 0): Signal {
+  return 0;
+}

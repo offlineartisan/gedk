@@ -1,0 +1,10 @@
+[target.x86_64-unknown-linux-gnu]
+rustflags = [
+  "-C", "target-cpu=native",
+  "-C", "link-arg=-B/home/offlineartisan/.local/lib/mold-bin",
+  "-C", "link-arg=-fuse-ld=mold",
+  "-C", "link-arg=-Wl,--threads=8",
+]
+
+[target.'cfg(not(all(target_arch = "x86_64", target_os = "linux")))']
+rustflags = ["-C", "target-cpu=native"]

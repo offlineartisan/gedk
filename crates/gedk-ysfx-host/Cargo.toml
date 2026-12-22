@@ -1,0 +1,15 @@
+[package]
+name = "gedk-ysfx-host"
+description = "Test-only JSFX host built on ysfx, used to run compiled effects in tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+links = "ysfx"
+
+[dependencies]
+tempfile = "3"
+
+[build-dependencies]
+cmake = "0.1"

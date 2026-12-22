@@ -1,0 +1,648 @@
+/**
+ * Time-based effects: fractional delay primitives, feedback/ping-pong delay,
+ * chorus, flanger, three-phase ensemble, tape wow & flutter, tremolo,
+ * auto-pan, comb filter, allpass, multi-stage diffuser, Schroeder reverb,
+ * and Griesinger/Dattorro plate reverb.
+ *
+ * Delay ceilings are sized for 44.1 kHz - 192 kHz operation.
+ *
+ * Portions derived from Mutable Instruments `stmlib` and `eurorack`
+ * (`stmlib/dsp/delay_line.h`, `clouds/dsp/fx/diffuser.h`, `clouds/dsp/fx/reverb.h`,
+ * `rings/dsp/fx/ensemble.h`, `plaits/dsp/fx/ensemble.h`, `beads/dsp/fx/wow_and_flutter.h`).
+ * Copyright 2012-2021 Emilie Gillet, MIT License.
+ */
+
+import type { DspStage } from "./combinators.gedk";
+import { sineLfo } from "./lfo.gedk";
+import {
+  clamp,
+  dcBlock,
+  hermite,
+  lerp,
+  msToSamples,
+  rateScaledCoef,
+  safeNum,
+  tanhClip,
+} from "./math.gedk";
+
+function safeSr(): Signal {
+  return clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+}
+
+/**
+ * Fractional delay read with linear interpolation (`delaySamples` clamped to `[0, maxSamples - 2]`).
+ *
+ * `maxSamples` must be a compile-time constant sized for the maximum delay at 192 kHz.
+ */
+export function delayLinear(
+  x: Signal,
+  delaySamples: Signal,
+  maxSamples: number,
+): Signal {
+  const inp = safeNum(x, 0);
+  const maxD = maxSamples > 2 ? maxSamples - 2 : 0;
+  const d = clamp(safeNum(delaySamples, 0), 0, maxD);
+  const i0 = Math.floor(d);
+  const frac = d - i0;
+  const s0 = delay(inp, i0, maxSamples);
+  const s1 = delay(inp, i0 + 1, maxSamples);
+  return lerp(s0, s1, frac);
+}
+
+/**
+ * Fractional delay read with 4-point Catmull-Rom / cubic Hermite interpolation
+ * (`delaySamples` clamped to `[1, maxSamples - 3]`).
+ *
+ * `maxSamples` must be a compile-time constant (`>= 4`) sized for the maximum delay at 192 kHz.
+ */
+export function delayHermite(
+  x: Signal,
+  delaySamples: Signal,
+  maxSamples: number,
+): Signal {
+  const inp = safeNum(x, 0);
+  const maxD = maxSamples > 4 ? maxSamples - 3 : 1;
+  const d = clamp(safeNum(delaySamples, 1), 1, maxD);
+  const i0 = Math.floor(d);
+  const frac = d - i0;
+  const ym1 = delay(inp, i0 - 1, maxSamples);
+  const y0 = delay(inp, i0, maxSamples);
+  const y1 = delay(inp, i0 + 1, maxSamples);
+  const y2 = delay(inp, i0 + 2, maxSamples);
+  return hermite(ym1, y0, y1, y2, frac);
+}
+
+/**
+ * Feedback delay stage with fractional linear interpolation.
+ * Default `maxMs = 2000` allocates `Math.ceil(maxMs * 192)` samples (full 2 s at 192 kHz).
+ */
+export function delayStage<N extends number>(
+  timeMs: Signal,
+  fb: Signal = 0.35,
+  mix: Signal = 0.3,
+  maxMs: number = 2000,
+): DspStage<N, N> {
+  const maxSamples = Math.ceil(maxMs * 192);
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const dSamp = clamp(safeNum(timeMs, 250), 0.1, maxMs) * 0.001 * sr;
+    const f = clamp(safeNum(fb, 0.35), -0.98, 0.98);
+    const m = clamp(safeNum(mix, 0.3), 0, 1);
+    return input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const wet = feedback((prevWet: Signal): Signal => {
+        const tap = delayLinear(dry + prevWet * f, Math.max(0, dSamp - 1), maxSamples);
+        return tanhClip(tap);
+      });
+      return dry * (1 - m) + wet * m;
+    });
+  };
+}
+
+/** Stereo ping-pong feedback delay stage (sized for up to `maxMs` at 192 kHz). */
+export function pingPongDelay(
+  timeMs: Signal,
+  fb: Signal = 0.4,
+  mix: Signal = 0.35,
+  maxMs: number = 2000,
+): DspStage<2, 2> {
+  const maxSamples = Math.ceil(maxMs * 192);
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const sr = safeSr();
+    const dSamp = clamp(safeNum(timeMs, 300), 0.1, maxMs) * 0.001 * sr;
+    const f = clamp(safeNum(fb, 0.4), -0.98, 0.98);
+    const m = clamp(safeNum(mix, 0.35), 0, 1);
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+    const monoIn = (inL + inR) * 0.5;
+    const wet = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+      const tapL = delayLinear(monoIn + prev[1] * f, Math.max(0, dSamp - 1), maxSamples);
+      const tapR = delayLinear(prev[0] * f, Math.max(0, dSamp - 1), maxSamples);
+      return bus(tanhClip(tapL), tanhClip(tapR));
+    });
+    return bus(inL * (1 - m) + wet[0] * m, inR * (1 - m) + wet[1] * m);
+  };
+}
+
+/** Stereo modulated chorus stage (`maxSamples = 8192`, >42 ms at 192 kHz). */
+export function chorus(
+  rateHz: Signal = 0.6,
+  depthMs: Signal = 4,
+  mix: Signal = 0.5,
+): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const sr = safeSr();
+    const rate = clamp(safeNum(rateHz, 0.6), 0.05, 12);
+    const depth = clamp(safeNum(depthMs, 4), 0.1, 15);
+    const m = clamp(safeNum(mix, 0.5), 0, 1);
+    const baseMs = 12;
+    const modL = sineLfo(rate, 0);
+    const modR = sineLfo(rate, 0.25);
+    const dL = (baseMs + modL * depth) * 0.001 * sr;
+    const dR = (baseMs + modR * depth) * 0.001 * sr;
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+    const wetL = delayLinear(inL, dL, 8192);
+    const wetR = delayLinear(inR, dR, 8192);
+    return bus(inL * (1 - m) + wetL * m, inR * (1 - m) + wetR * m);
+  };
+}
+
+/** Stereo modulated flanger stage (`maxSamples = 8192`). */
+export function flanger(
+  rateHz: Signal = 0.35,
+  depthMs: Signal = 2.5,
+  fb: Signal = 0.4,
+  mix: Signal = 0.5,
+): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const sr = safeSr();
+    const rate = clamp(safeNum(rateHz, 0.35), 0.05, 12);
+    const depth = clamp(safeNum(depthMs, 2.5), 0.1, 10);
+    const f = clamp(safeNum(fb, 0.4), -0.95, 0.95);
+    const m = clamp(safeNum(mix, 0.5), 0, 1);
+    const modL = sineLfo(rate, 0) * 0.5 + 0.5;
+    const modR = sineLfo(rate, 0.25) * 0.5 + 0.5;
+    const dL = (0.4 + modL * depth) * 0.001 * sr;
+    const dR = (0.4 + modR * depth) * 0.001 * sr;
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+    const wetL = feedback((prev: Signal): Signal =>
+      tanhClip(delayLinear(inL + prev * f, Math.max(0, dL - 1), 8192)),
+    );
+    const wetR = feedback((prev: Signal): Signal =>
+      tanhClip(delayLinear(inR + prev * f, Math.max(0, dR - 1), 8192)),
+    );
+    return bus(inL * (1 - m) + wetL * m, inR * (1 - m) + wetR * m);
+  };
+}
+
+/** Stereo amplitude tremolo stage with optional inter-channel phase offset in `[0, 1]`. */
+export function tremolo(
+  rateHz: Signal = 4,
+  depth: Signal = 0.5,
+  stereoPhase: Signal = 0,
+): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const rate = clamp(safeNum(rateHz, 4), 0.05, 30);
+    const dep = clamp(safeNum(depth, 0.5), 0, 1);
+    const ph = clamp(safeNum(stereoPhase, 0), 0, 1);
+    const gL = 1 - dep * (0.5 - 0.5 * sineLfo(rate, 0));
+    const gR = 1 - dep * (0.5 - 0.5 * sineLfo(rate, ph));
+    return bus(safeNum(input[0], 0) * gL, safeNum(input[1], 0) * gR);
+  };
+}
+
+/** Stereo equal-power auto-panner stage. */
+export function autoPan(rateHz: Signal = 1.5, depth: Signal = 0.7): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const rate = clamp(safeNum(rateHz, 1.5), 0.05, 20);
+    const dep = clamp(safeNum(depth, 0.7), 0, 1);
+    const pan = sineLfo(rate, 0) * dep; // [-1, 1]
+    const angle = (pan * 0.5 + 0.5) * Math.PI * 0.5;
+    const gL = Math.cos(angle);
+    const gR = Math.sin(angle);
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+    const mono = (inL + inR) * 0.5;
+    return bus(
+      lerp(inL, mono * gL * 1.4142135623730951, dep),
+      lerp(inR, mono * gR * 1.4142135623730951, dep),
+    );
+  };
+}
+
+function dampedCombScalar(
+  x: Signal,
+  delaySamples: Signal,
+  fb: Signal,
+  damp: Signal,
+  maxSamples: number,
+): Signal {
+  const inp = safeNum(x, 0);
+  const f = clamp(safeNum(fb, 0.7), -0.98, 0.98);
+  const d = clamp(safeNum(damp, 0.3), 0, 0.95);
+  const dSamp = Math.max(0, safeNum(delaySamples, 100) - 1);
+  const st = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const tap = delayLinear(inp + prev[1] * f, dSamp, maxSamples);
+    const lp = tap * (1 - d) + prev[1] * d;
+    return bus(tap, lp);
+  });
+  return st[0];
+}
+
+/** Feedback comb filter stage with one-pole high-frequency damping. */
+export function combFilter<N extends number>(
+  delayMs: Signal,
+  fb: Signal = 0.7,
+  damp: Signal = 0.25,
+  maxSamples: number = 16384,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const dSamp = clamp(safeNum(delayMs, 20), 0.1, 80) * 0.001 * sr;
+    return input.map((ch: Signal): Signal =>
+      dampedCombScalar(ch, dSamp, fb, damp, maxSamples),
+    );
+  };
+}
+
+function allpassScalar(
+  x: Signal,
+  delaySamples: Signal,
+  gain: Signal,
+  maxSamples: number,
+): Signal {
+  const inp = safeNum(x, 0);
+  const g = clamp(safeNum(gain, 0.5), -0.95, 0.95);
+  const dSamp = Math.max(0, safeNum(delaySamples, 50) - 1);
+  const st = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const bufOut = delayLinear(inp + prev[0] * g, dSamp, maxSamples);
+    const y = -inp + bufOut;
+    return bus(bufOut, y);
+  });
+  return st[1];
+}
+
+/** Schroeder allpass diffuser stage. */
+export function allpass<N extends number>(
+  delayMs: Signal,
+  gain: Signal = 0.5,
+  maxSamples: number = 16384,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const dSamp = clamp(safeNum(delayMs, 5), 0.1, 80) * 0.001 * sr;
+    return input.map((ch: Signal): Signal => allpassScalar(ch, dSamp, gain, maxSamples));
+  };
+}
+
+function reverbChannel(
+  x: Signal,
+  room: Signal,
+  damp: Signal,
+  offsetMs: number,
+): Signal {
+  const sr = safeSr();
+  const fb = 0.55 + room * 0.4;
+  const c1 = dampedCombScalar(x, (29.7 + offsetMs) * 0.001 * sr, fb, damp, 16384);
+  const c2 = dampedCombScalar(x, (37.1 + offsetMs) * 0.001 * sr, fb, damp, 16384);
+  const c3 = dampedCombScalar(x, (41.1 + offsetMs) * 0.001 * sr, fb, damp, 16384);
+  const c4 = dampedCombScalar(x, (43.7 + offsetMs) * 0.001 * sr, fb, damp, 16384);
+  const sum = (c1 + c2 + c3 + c4) * 0.25;
+  const a1 = allpassScalar(sum, (5.0 + offsetMs * 0.5) * 0.001 * sr, 0.5, 16384);
+  return allpassScalar(a1, (1.7 + offsetMs * 0.25) * 0.001 * sr, 0.5, 16384);
+}
+
+/**
+ * Stereo Schroeder algorithmic reverb (4 parallel damped combs + 2 series allpasses per channel,
+ * `maxSamples = 16384` per delay line for 44.1-192 kHz coverage).
+ */
+export function schroederReverb(
+  roomSize: Signal = 0.65,
+  damp: Signal = 0.35,
+  mix: Signal = 0.3,
+): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const room = clamp(safeNum(roomSize, 0.65), 0, 1);
+    const d = clamp(safeNum(damp, 0.35), 0, 0.95);
+    const m = clamp(safeNum(mix, 0.3), 0, 1);
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+    const mono = (inL + inR) * 0.5;
+    const wetL = reverbChannel(mono, room, d, 0.0);
+    const wetR = reverbChannel(mono, room, d, 0.53);
+    return bus(inL * (1 - m) + wetL * m, inR * (1 - m) + wetR * m);
+  };
+}
+
+function intAllpassScalar(
+  x: Signal,
+  delaySamples: Signal,
+  gain: Signal,
+  maxSamples: number,
+): Signal {
+  const inp = safeNum(x, 0);
+  const g = clamp(safeNum(gain, 0.625), -0.95, 0.95);
+  const n = clamp(Math.round(safeNum(delaySamples, 1)), 1, maxSamples);
+  const st = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const delayed = delay(prev[0], n - 1, maxSamples);
+    const v = inp + g * delayed;
+    const y = delayed - g * v;
+    return bus(v, y);
+  });
+  return st[1];
+}
+
+function diffuserMsL(idx: number): number {
+  if (idx === 0) return 126 / 32;
+  if (idx === 1) return 180 / 32;
+  if (idx === 2) return 269 / 32;
+  if (idx === 3) return 444 / 32;
+  if (idx === 4) return 593 / 32;
+  if (idx === 5) return 761 / 32;
+  if (idx === 6) return 947 / 32;
+  return 1181 / 32;
+}
+
+function diffuserMsR(idx: number): number {
+  if (idx === 0) return 151 / 32;
+  if (idx === 1) return 205 / 32;
+  if (idx === 2) return 245 / 32;
+  if (idx === 3) return 405 / 32;
+  if (idx === 4) return 547 / 32;
+  if (idx === 5) return 709 / 32;
+  if (idx === 6) return 887 / 32;
+  return 1109 / 32;
+}
+
+function diffuserChainL(
+  x: Signal,
+  g: Signal,
+  sr: Signal,
+  idx: number,
+  count: number,
+): Signal {
+  if (idx >= count) {
+    return x;
+  }
+  const ms = diffuserMsL(idx);
+  const maxSamples = Math.ceil(ms * 192) + 8;
+  const next = intAllpassScalar(x, ms * 0.001 * sr, g, maxSamples);
+  return diffuserChainL(next, g, sr, idx + 1, count);
+}
+
+function diffuserChainR(
+  x: Signal,
+  g: Signal,
+  sr: Signal,
+  idx: number,
+  count: number,
+): Signal {
+  if (idx >= count) {
+    return x;
+  }
+  const ms = diffuserMsR(idx);
+  const maxSamples = Math.ceil(ms * 192) + 8;
+  const next = intAllpassScalar(x, ms * 0.001 * sr, g, maxSamples);
+  return diffuserChainR(next, g, sr, idx + 1, count);
+}
+
+/**
+ * Standalone channel-generic multi-stage integer-delay allpass diffuser (`stages` in `1..=8`,
+ * default `4`).
+ *
+ * Unrolls `stages` coprime allpass sections per channel at compile time, alternating between the
+ * L prime delay table (even channels) and R prime delay table (odd channels) to preserve stereo
+ * decorrelation for `N = 2` while supporting mono (`N = 1`) and multi-channel (`N > 2`) buses.
+ * Preserves Parseval energy at `mix = 1`; delay ceilings are sized for 192 kHz
+ * (`Math.ceil(ms * 192) + 8`).
+ */
+export function diffuser<N extends number>(
+  stages: number = 4,
+  diffusion: Signal = 0.625,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  const count = Math.min(8, Math.max(1, Math.round(stages)));
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const g = clamp(safeNum(diffusion, 0.625), 0, 0.85);
+    const m = clamp(safeNum(mix, 1), 0, 1);
+    return input.map((ch: Signal, idx: number): Signal => {
+      const dry = safeNum(ch, 0);
+      const wet =
+        idx % 2 === 0
+          ? diffuserChainL(dry, g, sr, 0, count)
+          : diffuserChainR(dry, g, sr, 0, count);
+      return lerp(dry, wet, m);
+    });
+  };
+}
+
+const TWO_PI = 2 * Math.PI;
+const ONE_THIRD = 1 / 3;
+const TWO_THIRDS = 2 / 3;
+
+const PLATE_AP1_MAX = Math.ceil(6 * 192) + 16;
+const PLATE_AP2_MAX = Math.ceil(6 * 192) + 16;
+const PLATE_AP3_MAX = Math.ceil(8 * 192) + 16;
+const PLATE_AP4_MAX = Math.ceil(13 * 192) + 16;
+const PLATE_DAP1A_MAX = Math.ceil(48 * 192) + 16;
+const PLATE_DAP1B_MAX = Math.ceil(58 * 192) + 16;
+const PLATE_DEL1_MAX = Math.ceil(98 * 192) + 16;
+const PLATE_DAP2A_MAX = Math.ceil(55 * 192) + 16;
+const PLATE_DAP2B_MAX = Math.ceil(48 * 192) + 16;
+const PLATE_DEL2_MAX = Math.ceil(136 * 192) + 16;
+
+const ENSEMBLE_MAX = Math.ceil(10 * 192) + 16;
+const WOW_MAX = Math.ceil(6 * 192) + 16;
+
+function phaseAcc(rateHz: Signal): Signal {
+  const sr = safeSr();
+  const inc = clamp(safeNum(rateHz, 0) / sr, 0, 0.49);
+  return feedback((prev: Signal): Signal => {
+    const next = prev + inc;
+    return next - Math.floor(next);
+  });
+}
+
+function modulatedAllpassScalar(
+  x: Signal,
+  delaySamples: Signal,
+  gain: Signal,
+  maxSamples: number,
+): Signal {
+  const inp = safeNum(x, 0);
+  const g = clamp(safeNum(gain, 0.625), -0.95, 0.95);
+  const d = Math.max(0, safeNum(delaySamples, 1) - 1);
+  const st = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const delayed = delayLinear(prev[0], d, maxSamples);
+    const v = inp + g * delayed;
+    const y = delayed - g * v;
+    return bus(v, y);
+  });
+  return st[1];
+}
+
+/**
+ * Stereo Griesinger/Dattorro plate-style tank reverb with a 4-stage input diffuser,
+ * cross-coupled modulated allpass tank, bounded `tanhClip` saturation, and DC blocking.
+ *
+ * `damp` follows `schroederReverb` polarity (`0` = brightest, `1` = darkest / most damping).
+ * All delay buffers are sized for 44.1-192 kHz operation.
+ */
+export function plateReverb(
+  decay: Signal = 0.72,
+  diffusion: Signal = 0.625,
+  damp: Signal = 0.3,
+  modDepth: Signal = 0.5,
+  mix: Signal = 0.35,
+): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const sr = safeSr();
+    const krt = clamp(safeNum(decay, 0.72), 0, 0.985);
+    const kap = clamp(safeNum(diffusion, 0.625), 0, 0.85);
+    const d = clamp(safeNum(damp, 0.3), 0, 1);
+    const mod = clamp(safeNum(modDepth, 0.5), 0, 1);
+    const m = clamp(safeNum(mix, 0.35), 0, 1);
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+
+    const klp = rateScaledCoef(clamp(1 - d * 0.96, 0.04, 0.995), 48000);
+    const lfo1 = 0.5 + 0.5 * sineLfo(0.5, 0.25);
+    const lfo2 = 0.5 + 0.5 * sineLfo(0.3, 0.5);
+
+    const monoIn = (inL + inR) * 0.2;
+    const ap1Samp = Math.max(1, (150 / 48 + (60 / 48) * mod * (lfo1 - 0.5)) * 0.001 * sr);
+    const ap1 = modulatedAllpassScalar(monoIn, ap1Samp, kap, PLATE_AP1_MAX);
+    const ap2 = intAllpassScalar(ap1, (214 / 48) * 0.001 * sr, kap, PLATE_AP2_MAX);
+    const ap3 = intAllpassScalar(ap2, (319 / 48) * 0.001 * sr, kap, PLATE_AP3_MAX);
+    const apOut = intAllpassScalar(ap3, (527 / 48) * 0.001 * sr, kap, PLATE_AP4_MAX);
+
+    const dap1aSamp = (2182 / 48) * 0.001 * sr;
+    const dap1bSamp = (2690 / 48) * 0.001 * sr;
+    const del1Samp = Math.max(1, (4460 / 48 + (40 / 48) * mod * lfo1) * 0.001 * sr);
+    const dap2aSamp = (2525 / 48) * 0.001 * sr;
+    const dap2bSamp = (2197 / 48) * 0.001 * sr;
+    const del2Samp = Math.max(1, (6261 / 48 + (50 / 48) * mod * lfo2) * 0.001 * sr);
+
+    const tank = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+      const del2Tap = delayLinear(prev[1], Math.max(0, del2Samp - 1), PLATE_DEL2_MAX);
+      const in1 = apOut + krt * del2Tap;
+      const lp1 = prev[2] + klp * (in1 - prev[2]);
+      const d1a = intAllpassScalar(lp1, dap1aSamp, -kap, PLATE_DAP1A_MAX);
+      const d1b = intAllpassScalar(d1a, dap1bSamp, kap, PLATE_DAP1B_MAX);
+      const tankL = tanhClip(d1b * 0.25) * 4;
+
+      const del1Tap = delayLinear(prev[0], Math.max(0, del1Samp - 1), PLATE_DEL1_MAX);
+      const in2 = apOut + krt * del1Tap;
+      const lp2 = prev[3] + klp * (in2 - prev[3]);
+      const d2a = intAllpassScalar(lp2, dap2aSamp, kap, PLATE_DAP2A_MAX);
+      const d2b = intAllpassScalar(d2a, dap2bSamp, -kap, PLATE_DAP2B_MAX);
+      const tankR = tanhClip(d2b * 0.25) * 4;
+
+      return bus(tankL, tankR, lp1, lp2);
+    });
+
+    const wetL = dcBlock(tank[0] * 2);
+    const wetR = dcBlock(tank[1] * 2);
+    return bus(lerp(inL, wetL, m), lerp(inR, wetR, m));
+  };
+}
+
+/**
+ * Stereo three-phase BBD-style string ensemble driven by locked slow (~0.75 Hz)
+ * and fast (~6.58 Hz) LFOs at 0/120/240 degrees with symmetric L/R cross-channel mixing.
+ *
+ * Choose `ensemble` for lush vintage string-machine / triple-BBD stereo widening;
+ * choose `chorus` for simple single-LFO quadrature stereo doubling with explicit `rateHz` and `depthMs`.
+ */
+export function ensemble(
+  depth: Signal = 0.6,
+  rateScale: Signal = 1,
+  mix: Signal = 0.5,
+): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const sr = safeSr();
+    const dep = clamp(safeNum(depth, 0.6), 0, 1);
+    const rs = clamp(safeNum(rateScale, 1), 0.1, 8);
+    const m = clamp(safeNum(mix, 0.5), 0, 1);
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+
+    const pSlow = phaseAcc(0.7536 * rs);
+    const pFast = phaseAcc(6.576 * rs);
+    const slowMs = dep * (160 / 48);
+    const fastMs = dep * (16 / 48);
+
+    const s1 = Math.sin(TWO_PI * pSlow);
+    const s2 = Math.sin(TWO_PI * (pSlow + ONE_THIRD));
+    const s3 = Math.sin(TWO_PI * (pSlow + TWO_THIRDS));
+    const f1 = Math.sin(TWO_PI * pFast);
+    const f2 = Math.sin(TWO_PI * (pFast + ONE_THIRD));
+    const f3 = Math.sin(TWO_PI * (pFast + TWO_THIRDS));
+
+    const d1 = Math.max(0.2, 4.0 + s1 * slowMs + f1 * fastMs) * 0.001 * sr;
+    const d2 = Math.max(0.2, 4.0 + s2 * slowMs + f2 * fastMs) * 0.001 * sr;
+    const d3 = Math.max(0.2, 4.0 + s3 * slowMs + f3 * fastMs) * 0.001 * sr;
+
+    const wetL =
+      (delayLinear(inL, d1, ENSEMBLE_MAX) +
+        delayLinear(inL, d2, ENSEMBLE_MAX) +
+        delayLinear(inR, d3, ENSEMBLE_MAX)) *
+      ONE_THIRD;
+    const wetR =
+      (delayLinear(inR, d1, ENSEMBLE_MAX) +
+        delayLinear(inR, d2, ENSEMBLE_MAX) +
+        delayLinear(inL, d3, ENSEMBLE_MAX)) *
+      ONE_THIRD;
+
+    return bus(lerp(inL, wetL, m), lerp(inR, wetR, m));
+  };
+}
+
+/**
+ * Stereo tape wow & flutter stage with a randomly drifting wow modulator,
+ * flutter oscillator, fractional delay modulation, and rate-compensated tape damping.
+ *
+ * `damp` is in `[0, 1]` (`0` = unfiltered bright bypass, `1` = darkest tape rolloff).
+ * `seed` is a compile-time deterministic PRNG seed (default `1337`).
+ */
+export function wowFlutter(
+  amount: Signal = 0.5,
+  rateScale: Signal = 1,
+  damp: Signal = 0.15,
+  mix: Signal = 1,
+  seed: number = 1337,
+): DspStage<2, 2> {
+  const initSeed = Math.floor(Math.min(2147483646, Math.max(1, Math.round(seed))));
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const sr = safeSr();
+    const amt = clamp(safeNum(amount, 0.5), 0, 1);
+    const rs = clamp(safeNum(rateScale, 1), 0.1, 8);
+    const d = clamp(safeNum(damp, 0.15), 0, 1);
+    const m = clamp(safeNum(mix, 1), 0, 1);
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+
+    const modState = feedback<5>((prev: SignalBus<5>): SignalBus<5> => {
+      const curFreq = select(prev[1] > 0.001, prev[1], 0.125);
+      const curPrng = select(prev[4] > 0.5, prev[4], initSeed);
+
+      const randRaw = prev[0] + (curFreq * rs) / sr;
+      const randPhase = randRaw - Math.floor(randRaw);
+      const crossed = randPhase >= 0.25 && prev[0] < 0.25;
+      const steppedPrng = (curPrng * 48271) % 2147483647;
+      const nextPrng = select(crossed, steppedPrng, curPrng);
+      const nextFreq = select(crossed, 0.05 + (steppedPrng / 2147483647) * 0.2, curFreq);
+
+      const rm = 0.5 + 0.5 * Math.sin(TWO_PI * randPhase);
+      const fm = 0.5 + 1.5 * rm * rm;
+      const wowRaw = prev[2] + (0.23 * fm * rs) / sr;
+      const wowPhase = wowRaw - Math.floor(wowRaw);
+      const flutRaw = prev[3] + (1.99 * rs) / sr;
+      const flutPhase = flutRaw - Math.floor(flutRaw);
+
+      return bus(randPhase, nextFreq, wowPhase, flutPhase, nextPrng);
+    });
+
+    const rm = 0.5 + 0.5 * Math.sin(TWO_PI * modState[0]);
+    const wow = 0.5 + 0.5 * Math.sin(TWO_PI * modState[2]);
+    const flutter = 0.5 + 0.5 * Math.sin(TWO_PI * modState[3]);
+    const effAmt = (1 - 0.4 * rm) * amt;
+    const delayMs = ((105 * wow + 17 * flutter) * effAmt) / 48;
+    const delaySamp = msToSamples(delayMs);
+
+    const tapL = delayLinear(inL, delaySamp, WOW_MAX);
+    const tapR = delayLinear(inR, delaySamp, WOW_MAX);
+
+    const klp = rateScaledCoef(clamp(1 - d * 0.98, 0.02, 1), 48000);
+    const lpL = feedback((prev: Signal): Signal => prev + klp * (tapL - prev));
+    const lpR = feedback((prev: Signal): Signal => prev + klp * (tapR - prev));
+    const lpBlend = clamp(d * 50, 0, 1);
+
+    const wetL = lerp(tapL, lpL, lpBlend);
+    const wetR = lerp(tapR, lpR, lpBlend);
+    return bus(lerp(inL, wetL, m), lerp(inR, wetR, m));
+  };
+}

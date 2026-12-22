@@ -1,0 +1,52 @@
+// 08: Stereo feed-forward peak compressor (asymmetric env follower + log10/pow gain computer).
+import { bus, createPlugin, feedback, host, select, useDsp, useParam } from "gedk/std";
+
+function CompressorFf() {
+  const threshDb = useParam({ id: "threshDb", name: "Threshold (dB)", default: -18.0, min: -60.0, max: 0.0, step: 0.5 });
+  const ratio = useParam({ id: "ratio", name: "Ratio", default: 4.0, min: 1.0, max: 20.0, step: 0.1 });
+  const attackMs = useParam({ id: "attackMs", name: "Attack (ms)", default: 10.0, min: 0.5, max: 200.0, step: 0.5 });
+  const releaseMs = useParam({ id: "releaseMs", name: "Release (ms)", default: 120.0, min: 5.0, max: 1000.0, step: 1.0 });
+  const makeupDb = useParam({ id: "makeupDb", name: "Makeup (dB)", default: 3.0, min: -12.0, max: 24.0, step: 0.5 });
+
+  useDsp(
+    (
+      input: SignalBus<2>,
+      p: {
+        threshDb: Signal;
+        ratio: Signal;
+        attackMs: Signal;
+        releaseMs: Signal;
+        makeupDb: Signal;
+      },
+    ): SignalBus<2> => {
+      const atk = Math.exp(-1000 / (p.attackMs * host.sampleRate));
+      const rel = Math.exp(-1000 / (p.releaseMs * host.sampleRate));
+      const slope = 1 - 1 / p.ratio;
+      const makeup = Math.pow(10, p.makeupDb * 0.05);
+
+      const inL = input[0];
+      const inR = input[1];
+      const det = Math.max(Math.abs(inL), Math.abs(inR));
+
+      const env = feedback((prev: Signal): Signal => {
+        const c = select(det > prev, atk, rel);
+        return prev * c + det * (1 - c);
+      });
+
+      const levelDb = 20 * Math.log10(Math.max(env, 1e-7));
+      const over = Math.max(0, levelDb - p.threshDb);
+      const grDb = over * slope;
+      const gain = Math.pow(10, -grDb * 0.05) * makeup;
+
+      return bus(inL * gain, inR * gain);
+    },
+    { threshDb, ratio, attackMs, releaseMs, makeupDb },
+  );
+  return null;
+}
+
+export default createPlugin(CompressorFf, {
+  name: "Feed-Forward Compressor",
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

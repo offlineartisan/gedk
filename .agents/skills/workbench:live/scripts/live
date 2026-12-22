@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+"""A visible, cookie-protected Xwayland desktop for a GEDK session."""
+
+import json
+import os
+import secrets
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import textwrap
+import time
+from contextlib import ExitStack
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+from Xlib import XK, X, display
+from Xlib.ext import xtest
+
+HERE = Path(__file__).resolve()
+REPO = HERE.parents[4]
+BASE = Path(os.environ["XDG_RUNTIME_DIR"]) / "workbench-live"
+UNIT = "workbench-live.service"
+WIDTH, HEIGHT, SIDE = 1600, 960, 392
+os.umask(0o077)
+
+
+def output(*cmd):
+    return sp.check_output(cmd, text=True).strip()
+
+
+def wait_for(check, timeout=12):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.1)
+    raise TimeoutError("Check journalctl --user -u " + UNIT + " -n 30")
+
+
+def stop(proc, sig=signal.SIGTERM):
+    if proc.poll() is None:
+        proc.send_signal(sig)
+        try:
+            proc.wait(timeout=10)
+        except sp.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+
+def note(message):
+    with (BASE / "log").open("a") as f:
+        print(message, file=f)
+
+
+def connect():
+    number = int((BASE / "display").read_text())
+    os.environ.update(DISPLAY=f":{number}", XAUTHORITY=str(BASE / "auth"))
+    return display.Display()
+
+
+def paint(panel, gc, fonts, elapsed, recording, source):
+    image = Image.new("RGB", (SIDE, HEIGHT), "#13181e")
+    draw = ImageDraw.Draw(image)
+
+    def line(y, text, ink="#d5dbe0", large=False):
+        draw.text((17, y), text, fill=ink, font=fonts[int(large)])
+
+    mint, grey, gold = "#88d8bd", "#9fabbb", "#ffbb72"
+    line(
+        18,
+        "WORKBENCH     "
+        + ("REC" if recording else "END")
+        + f"   {elapsed // 60:02}:{elapsed % 60:02}",
+        gold if recording else mint,
+        True,
+    )
+    line(67, "BUILD LOG", mint)
+    with (BASE / "log").open("rb") as f:
+        f.seek(max(0, os.fstat(f.fileno()).st_size - 4096))
+        logs = f.read().decode(errors="replace").splitlines()
+    lines = [s for row in logs for s in textwrap.wrap(row, 45)]
+    for i, row in enumerate(lines[-14:]):
+        line(96 + 19 * i, row, gold if row.startswith("$") else "#d5dbe0")
+    if source:
+        try:
+            with open(
+                source,
+                errors="replace",
+                opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW),
+            ) as f:
+                rows = f.read(512000).expandtabs(4).splitlines()
+            line(394, source.name + "    /    " + str(len(rows)) + " lines", mint)
+            offset = (elapsed // 5 * 20) % (max(1, (len(rows) + 19) // 20) * 20)
+            for i, row in enumerate(rows[offset : offset + 26]):
+                line(
+                    430 + 19 * i,
+                    f"{offset + i + 1:3d}  {row[:40]}",
+                    grey if not row.strip() else "#e1e4e7",
+                )
+        except OSError:
+            pass
+    for y in range(0, HEIGHT, 96):
+        data = image.crop((0, y, SIDE, y + 96)).tobytes("raw", "BGRX")
+        panel.put_image(gc, 0, y, SIDE, 96, X.ZPixmap, 24, 0, data)
+
+
+def latest_source(src):
+    newest = None
+    for path in Path(src).glob("*.rs"):
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            stamp = path.stat().st_mtime_ns
+        except OSError:
+            continue
+        if newest is None or stamp > newest[0]:
+            newest = stamp, path
+    return newest[1] if newest else None
+
+
+def session_env():
+    env = dict(
+        os.environ,
+        DISPLAY=":" + str(int((BASE / "display").read_text())),
+        XAUTHORITY=str(BASE / "auth"),
+        PULSE_SINK=(BASE / "sink").read_text(),
+        GEDK_DATA=(BASE / "data-path").read_text(),
+        GEDK_NO_HOT_RELOAD="1",
+        XDG_CACHE_HOME=str(Path.home() / ".cache/gedk-live"),
+        CARGO_NET_OFFLINE="true",
+    )
+    env.pop("WAYLAND_DISPLAY", None)
+    return env
+
+
+def serve(stack, video, src):
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    BASE.mkdir(exist_ok=True)
+    for file in (
+        "ready",
+        "finished",
+        "stop",
+        "reload",
+        "display",
+        "auth",
+        "failed",
+        "sink",
+    ):
+        (BASE / file).unlink(missing_ok=True)
+    (BASE / "log").write_text("Opening a private Workbench canvas\n")
+    number = 100 + secrets.randbelow(20000)
+    (BASE / "data-path").write_text(tempfile.mkdtemp(prefix="data-", dir=BASE))
+    auth = BASE / "auth"
+    auth.touch()
+    sp.check_call(
+        ["xauth", "-f", auth, "add", f":{number}", ".", secrets.token_hex(16)]
+    )
+    server = sp.Popen(
+        [
+            "Xwayland",
+            f":{number}",
+            "-geometry",
+            f"{WIDTH}x{HEIGHT}",
+            "-shm",
+            "-noreset",
+            "-nolisten",
+            "tcp",
+            "-auth",
+            auth,
+        ]
+    )
+    stack.callback(stop, server)
+    (BASE / "display").write_text(str(number))
+
+    def client():
+        return next(
+            (
+                c
+                for c in json.loads(output("hyprctl", "-j", "clients"))
+                if c["pid"] == server.pid
+            ),
+            None,
+        )
+
+    wait_for(client)
+    for op, args in [
+        ("float", ",action='set'"),
+        ("resize", f",x={WIDTH},y={HEIGHT},relative=false"),
+        ("center", ""),
+    ]:
+        output(
+            "hyprctl",
+            "dispatch",
+            f"hl.dsp.window.{op}({{window='pid:{server.pid}'{args}}})",
+        )
+    wait_for(lambda: client() and client()["size"] == [WIDTH, HEIGHT])
+    time.sleep(0.4)
+    d = connect()
+    root = d.screen().root
+
+    def sized():
+        g = root.get_geometry()
+        return (g.width, g.height) == (WIDTH, HEIGHT)
+
+    wait_for(sized)
+    panel = root.create_window(
+        WIDTH - SIDE, 0, SIDE, HEIGHT, 0, 24, X.InputOutput, X.CopyFromParent
+    )
+    panel.map()
+    gc = panel.create_gc()
+    fonts = [
+        ImageFont.truetype(
+            output("fc-match", "-f", "%{file}", "JetBrainsMono Nerd Font"), s
+        )
+        for s in (13, 21)
+    ]
+    sink = f"gedk_live_{server.pid}"
+    master = output("pactl", "get-default-sink")
+
+    def module(kind, *args):
+        mid = output("pactl", "load-module", "module-" + kind, *args)
+        stack.callback(sp.call, ["pactl", "unload-module", mid])
+
+    module(
+        "null-sink",
+        "sink_name=" + sink,
+        "rate=48000",
+        "channels=2",
+        "sink_properties=device.description=GEDK-Live",
+    )
+    module(
+        "loopback", "source=" + sink + ".monitor", "sink=" + master, "latency_msec=30"
+    )
+    (BASE / "sink").write_text(sink)
+    env = session_env()
+
+    def launch():
+        app = sp.Popen([REPO / "target/debug/gedk"], cwd=REPO, env=env)
+        stack.callback(stop, app)
+
+        def find():
+            return next(
+                (
+                    w
+                    for w in root.query_tree().children
+                    if w.get_wm_name() == "Garden of Eden Development Kit"
+                ),
+                None,
+            )
+
+        w = wait_for(find)
+        w.configure(x=0, y=0, width=WIDTH - SIDE, height=HEIGHT)
+        w.set_input_focus(X.RevertToParent, X.CurrentTime)
+        d.sync()
+        return app
+
+    app = launch()
+    paint(panel, gc, fonts, 0, True, None)
+    d.sync()
+    recorder = sp.Popen(
+        [
+            "ffmpeg",
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-n",
+            "-f",
+            "x11grab",
+            "-draw_mouse",
+            "1",
+            "-framerate",
+            "24",
+            "-video_size",
+            f"{WIDTH}x{HEIGHT}",
+            "-i",
+            f":{number}",
+            "-f",
+            "pulse",
+            "-sample_rate",
+            "48000",
+            "-i",
+            sink + ".monitor",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "5",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "17",
+            "-pix_fmt",
+            "yuv420p",
+            "-af",
+            "aresample=async=1:first_pts=0",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            video,
+        ]
+    )
+    start = time.monotonic()
+    recording = True
+
+    def finish(failure=None):
+        nonlocal recording
+        if not recording:
+            return
+        stop(recorder, signal.SIGINT)
+        recording = False
+        if failure or recorder.returncode not in (0, 255):
+            message = failure or f"FFmpeg failed ({recorder.returncode})"
+            note(message)
+            (BASE / "failed").write_text(message)
+        else:
+            note("Recording closed.")
+        (BASE / "finished").write_text(video)
+
+    stack.callback(finish)
+    while server.poll() is None and app.poll() is None:
+        if recording:
+            seconds = int(time.monotonic() - start)
+            if recorder.poll() is not None:
+                finish("FFmpeg exited during capture. Check the service journal.")
+                if not (BASE / "ready").exists():
+                    raise RuntimeError("Capture failed to start")
+            elif (BASE / "stop").exists() or seconds >= 7200 or not sized():
+                finish()
+            elif seconds >= 2 and not (BASE / "ready").exists():
+                (BASE / "ready").write_text(video)
+        if (BASE / "reload").exists():
+            stop(app)
+            app = launch()
+            (BASE / "reload").unlink()
+        paint(panel, gc, fonts, seconds, recording, latest_source(src))
+        d.sync()
+        if not recording:
+            # The user owns the window after capture. Keep the last status visible.
+            while (
+                server.poll() is None
+                and app.poll() is None
+                and not (BASE / "reload").exists()
+            ):
+                time.sleep(0.5)
+        else:
+            time.sleep(0.45)
+
+
+def gesture(cmd, args):
+    d = connect()
+    root = d.screen().root
+
+    def send(event, **kw):
+        xtest.fake_input(d, event, **kw)
+        d.sync()
+
+    def move(x, y):
+        if not (0 <= x < WIDTH - SIDE and 0 <= y < HEIGHT):
+            raise ValueError("outside the Workbench")
+        p = root.query_pointer()
+        for i in range(1, 21):
+            t = i / 20
+            k = t * t * (3 - 2 * t)
+            send(
+                X.MotionNotify,
+                x=round(p.root_x + (x - p.root_x) * k),
+                y=round(p.root_y + (y - p.root_y) * k),
+            )
+            time.sleep(0.024)
+
+    if cmd == "type":
+        shift = d.keysym_to_keycode(XK.XK_Shift_L)
+        for ch in args[0]:
+            if not " " <= ch <= "~":
+                raise ValueError("Use printable ASCII")
+            code = d.keysym_to_keycode(ord(ch))
+            if not code:
+                raise ValueError(ch)
+            upper = d.keycode_to_keysym(code, 0) != ord(ch)
+            if upper:
+                send(X.KeyPress, detail=shift)
+            send(X.KeyPress, detail=code)
+            send(X.KeyRelease, detail=code)
+            if upper:
+                send(X.KeyRelease, detail=shift)
+            time.sleep(0.027)
+    elif cmd == "key":
+        code = d.keysym_to_keycode(XK.string_to_keysym(args[0]))
+        if not code:
+            raise ValueError("Unknown X keysym")
+        send(X.KeyPress, detail=code)
+        send(X.KeyRelease, detail=code)
+    else:
+        move(*map(int, args[:2]))
+        if cmd != "move":
+            send(X.ButtonPress, detail=1)
+            try:
+                time.sleep(0.12)
+                if cmd == "drag":
+                    move(*map(int, args[2:]))
+            finally:
+                send(X.ButtonRelease, detail=1)
+    time.sleep(0.35)
+
+
+def main(cmd, *args):
+    if cmd == "_serve":
+        with ExitStack() as stack:
+            serve(stack, *args)
+    elif cmd == "start":
+        video, src = (Path(p).resolve() for p in args)
+        if video.suffix.lower() != ".mp4":
+            sys.exit("Choose an MP4 path")
+        if video.exists():
+            sys.exit("Choose a fresh MP4 path")
+        video.parent.mkdir(parents=True, exist_ok=True)
+        sp.check_call(
+            [
+                "systemd-run",
+                "--user",
+                "--collect",
+                "--property=KillMode=mixed",
+                "--unit=" + UNIT,
+                "--setenv=PATH",
+                "--setenv=WAYLAND_DISPLAY",
+                "--setenv=HYPRLAND_INSTANCE_SIGNATURE",
+                HERE,
+                "_serve",
+                video,
+                src,
+            ]
+        )
+
+        def started():
+            if sp.call(["systemctl", "--user", "is-active", "--quiet", UNIT]) != 0:
+                sys.exit("Startup failed. See journalctl --user -u " + UNIT + " -n 30")
+            return (BASE / "ready").exists() and (BASE / "ready").read_text() == str(
+                video
+            )
+
+        wait_for(started, 25)
+        print(video)
+    elif cmd == "close":
+        sp.check_call(["systemctl", "--user", "stop", UNIT])
+    elif cmd == "stop":
+        (BASE / "stop").touch()
+        wait_for((BASE / "finished").exists, 20)
+        video = (BASE / "finished").read_text()
+        print(video)
+        if (BASE / "failed").exists():
+            sys.exit((BASE / "failed").read_text())
+        sp.check_call(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_name,width,height,duration,nb_frames",
+                video,
+            ]
+        )
+    elif cmd == "reload":
+        (BASE / "reload").touch()
+        wait_for(lambda: not (BASE / "reload").exists(), 25)
+    elif cmd == "shot":
+        connect()
+        sp.check_call(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "x11grab",
+                "-i",
+                os.environ["DISPLAY"],
+                "-frames:v",
+                "1",
+                args[0],
+            ]
+        )
+    elif cmd == "note":
+        note(" ".join(args))
+    elif cmd == "run":
+        note("$ " + " ".join(args))
+        with sp.Popen(
+            args,
+            env=session_env(),
+            stdout=sp.PIPE,
+            stderr=sp.STDOUT,
+            text=True,
+            errors="replace",
+        ) as proc:
+            for row in proc.stdout:
+                print(row, end="", flush=True)
+                note(row.rstrip())
+            code = proc.wait()
+            note("Exit " + str(code))
+            sys.exit(code)
+    elif cmd in ("move", "click", "drag", "key", "type"):
+        gesture(cmd, args)
+    else:
+        sys.exit(
+            "start VIDEO SRC_DIR | shot PNG | click X Y | move X Y | drag X Y X Y | key NAME | type TEXT | note TEXT | run CMD ... | reload | stop | close"
+        )
+
+
+if __name__ == "__main__":
+    main(*(sys.argv[1:] or ["help"]))

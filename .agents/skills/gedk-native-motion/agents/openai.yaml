@@ -1,0 +1,4 @@
+interface:
+  display_name: "gedk Native Motion"
+  short_description: "Design, tune and audit native gedk motion"
+  default_prompt: "Use $gedk-native-motion to improve this interaction, check interruptions and verify reduced motion."

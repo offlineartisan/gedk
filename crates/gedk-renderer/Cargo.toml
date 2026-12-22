@@ -1,0 +1,129 @@
+[package]
+name = "gedk-renderer"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+rust-version.workspace = true
+publish = false
+description = "Unified rendering engine for gedk: OpenGL 3.3 Core / GLES 3.0 pull renderer, Apple Metal pull renderer, immediate-mode GL 2D, offscreen FBO/DMA-BUF renderer, and CPU software rasterizer"
+
+[features]
+default = ["gpu", "software"]
+# Hardware GPU backends: C11 OpenGL 3.3 Core / GLES 3.0 pull renderer (or prebuilt staticlib via
+# GEDK_RENDERER_LIB_DIR), Apple Metal pull renderer, Renderer2D, and OffscreenGlRenderer.
+gpu = []
+# Pure-Rust CPU software rasterizer and Linux fbdev scanout sink (zero GPU / C dependencies).
+software = []
+
+[dependencies]
+gedk-platform = { path = "../gedk-platform", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSData",
+    "NSError",
+    "NSString",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-metal",
+    "CALayer",
+    "CAMetalLayer",
+] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "MTLAllocation",
+    "MTLBlitCommandEncoder",
+    "MTLBuffer",
+    "MTLCommandBuffer",
+    "MTLCommandEncoder",
+    "MTLCommandQueue",
+    "MTLComputeCommandEncoder",
+    "MTLComputePipeline",
+    "MTLDevice",
+    "MTLDrawable",
+    "MTLLibrary",
+    "MTLPixelFormat",
+    "MTLRenderCommandEncoder",
+    "MTLRenderPass",
+    "MTLRenderPipeline",
+    "MTLResource",
+    "MTLSampler",
+    "MTLTexture",
+    "MTLTypes",
+] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2 = { version = "0.6", default-features = false, features = ["std"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSData",
+    "NSError",
+    "NSString",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "CFCGTypes",
+] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = [
+    "std",
+    "objc2-core-foundation",
+    "objc2-metal",
+    "CALayer",
+    "CAMetalLayer",
+] }
+objc2-metal = { version = "0.3", default-features = false, features = [
+    "std",
+    "block2",
+    "MTLAllocation",
+    "MTLBlitCommandEncoder",
+    "MTLBuffer",
+    "MTLCommandBuffer",
+    "MTLCommandEncoder",
+    "MTLCommandQueue",
+    "MTLComputeCommandEncoder",
+    "MTLComputePipeline",
+    "MTLDevice",
+    "MTLDrawable",
+    "MTLLibrary",
+    "MTLPixelFormat",
+    "MTLRenderCommandEncoder",
+    "MTLRenderPass",
+    "MTLRenderPipeline",
+    "MTLResource",
+    "MTLSampler",
+    "MTLTexture",
+    "MTLTypes",
+] }
+
+[dev-dependencies]
+gedk-platform = { path = "../gedk-platform" }
+libloading = "0.8"
+sha2 = "0.10"
+
+[[example]]
+name = "pull_bench"
+path = "examples/pull_bench.rs"
+required-features = ["gpu"]
+
+[[test]]
+name = "scene_gpu_live"
+harness = false
+required-features = ["gpu"]
+
+[[test]]
+name = "renderer_lifecycle_headless"
+required-features = ["gpu"]

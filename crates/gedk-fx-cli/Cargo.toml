@@ -1,0 +1,28 @@
+[package]
+name = "gedk-fx-cli"
+description = "Command-line tool that checks and builds gedk-fx effects into REAPER JSFX or standalone Rust DSP, builds gedk-fx devices into native plug-ins, and measures built plug-ins"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "gedk-fx"
+path = "src/main.rs"
+
+[dependencies]
+gedk-fx-compiler.workspace = true
+gedk-fx-plugin.workspace = true
+gedk-fx-host.workspace = true
+png = "0.18"
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win32_System_Threading"] }

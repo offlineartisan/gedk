@@ -1,0 +1,63 @@
+// 04: 4-channel parallel Cytomic ZDF State-Variable Filter (lowpass output).
+import { bus, createPlugin, feedback, host, useDsp, useParam } from "gedk/std";
+
+function svfLp(x: Signal, g: Signal, k: Signal): Signal {
+  const a1 = 1 / (1 + g * (g + k));
+  const a2 = g * a1;
+  const a3 = g * a2;
+  const st = feedback<3>((ic: SignalBus<3>): SignalBus<3> => {
+    const ic1 = ic[0];
+    const ic2 = ic[1];
+    const v3 = x - ic2;
+    const v1 = a1 * ic1 + a2 * v3;
+    const v2 = ic2 + a2 * ic1 + a3 * v3;
+    const nextIc1 = 2 * v1 - ic1;
+    const nextIc2 = 2 * v2 - ic2;
+    return bus(nextIc1, nextIc2, v2);
+  });
+  return st[2];
+}
+
+function QuadSvf() {
+  const cutoff = useParam({
+    id: "cutoff",
+    name: "Base Cutoff (Hz)",
+    default: 900,
+    min: 60,
+    max: 12000,
+    scale: "log",
+  });
+  const res = useParam({
+    id: "res",
+    name: "Damping (k)",
+    default: 0.35,
+    min: 0.08,
+    max: 2.0,
+    step: 0.01,
+  });
+
+  useDsp(
+    (input: SignalBus<4>, p: { cutoff: Signal; res: Signal }): SignalBus<4> => {
+      const w0 = Math.PI / host.sampleRate;
+      const g0 = Math.tan(Math.min(Math.max(p.cutoff * 0.75 * w0, 0.001), 1.2));
+      const g1 = Math.tan(Math.min(Math.max(p.cutoff * 1.0 * w0, 0.001), 1.2));
+      const g2 = Math.tan(Math.min(Math.max(p.cutoff * 1.333 * w0, 0.001), 1.2));
+      const g3 = Math.tan(Math.min(Math.max(p.cutoff * 1.75 * w0, 0.001), 1.2));
+
+      return bus(
+        svfLp(input[0], g0, p.res),
+        svfLp(input[1], g1, p.res * 1.05),
+        svfLp(input[2], g2, p.res * 1.1),
+        svfLp(input[3], g3, p.res * 1.15),
+      );
+    },
+    { cutoff, res },
+  );
+  return null;
+}
+
+export default createPlugin(QuadSvf, {
+  name: "Quad Resonant SVF",
+  inputs: ["V0", "V1", "V2", "V3"],
+  outputs: ["V0", "V1", "V2", "V3"],
+});

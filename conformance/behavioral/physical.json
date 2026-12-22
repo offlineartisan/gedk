@@ -1,0 +1,935 @@
+{
+  "cases": [
+    {
+      "id": "std-physical-modal-bank-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nimport { modalBank } from \"gedk/std/physical\";\nfunction ModalExactProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<2> =>\n    modalBank(input[0], 1000, {\n      modes: 1,\n      stiffness: 0.25,\n      brightness: 0.5,\n      damping: 0.5,\n      position: 0.25,\n    }),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<ModalExactProbe name=\"ModalExactProbe\" inputs={[\"In\"]} outputs={[\"Odd\", \"Even\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.016314752847,
+          0.032348330986,
+          0.031511694972,
+          0.030136023595,
+          0.028244920973,
+          0.025870806894,
+          0.023054361025,
+          0.019843825892
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-physical-modal-bank-pitch-stiffness-position-nyquist-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { modalBank } from \"gedk/std/physical\";\nfunction ModalMultiSrProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<4> => {\n    const harm = modalBank(input[0], 440, {\n      modes: 16,\n      stiffness: 0.27,\n      brightness: 0.7,\n      damping: 0.75,\n      position: 0.25,\n    });\n    const centerPos = modalBank(input[0], 440, {\n      modes: 16,\n      stiffness: 0.27,\n      brightness: 0.7,\n      damping: 0.75,\n      position: 0.5,\n    });\n    const stiff = modalBank(input[0], 440, {\n      modes: 16,\n      stiffness: 0.75,\n      brightness: 0.7,\n      damping: 0.75,\n      position: 0.25,\n    });\n    const aboveNyq = modalBank(input[0], 120000, {\n      modes: 4,\n      stiffness: 0.25,\n      brightness: 0.5,\n      damping: 0.7,\n      position: 0.25,\n    });\n    return bus(harm[0], centerPos[1], harm[0] - stiff[0], aboveNyq[0]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<ModalMultiSrProbe name=\"ModalMultiSrProbe\" inputs={[\"In\"]} outputs={[\"HarmOdd\", \"CenterEven\", \"StiffDiff\", \"AboveNyq\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 120.0,
+        "channels": [
+          {
+            "kind": "impulse",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 4.0,
+          "rms": {
+            "min": 0.002,
+            "max": 2.0
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 5.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-12
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.002,
+            "max": 4.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-12
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-waveguide-string-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nimport { waveguideString } from \"gedk/std/physical\";\nfunction WaveguideExactProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<2> =>\n    waveguideString(input[0], 220, {\n      rt60Ms: 2000,\n      brightness: 0.5,\n      dispersion: 0,\n      position: 0.25,\n    }),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<WaveguideExactProbe name=\"WaveguideExactProbe\" inputs={[\"In\"]} outputs={[\"Main\", \"Aux\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.006373619516,
+          0.041984197386,
+          0.105355171532,
+          0.149526432826,
+          0.152352733942,
+          0.132088409335,
+          0.105497010315,
+          0.080075572854
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-physical-waveguide-string-d21-pitch-midi21-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, host, useDsp } from \"gedk/std\";\nimport { waveguideString } from \"gedk/std/physical\";\nfunction WaveguideMidi21Probe() {\n  useDsp((input: SignalBus<1>): SignalBus<2> =>\n    waveguideString(input[0] * (host.sampleRate / 48000), 27.5, {\n      rt60Ms: 2500,\n      brightness: 0.7,\n      dispersion: 0,\n      position: 0.25,\n    }),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<WaveguideMidi21Probe name=\"WaveguideMidi21Probe\" inputs={[\"In\"]} outputs={[\"Main\", \"Aux\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 160.0,
+        "channels": [
+          {
+            "kind": "impulse",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 4.0,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 5.0,
+            "skipMs": 10.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 4.0,
+          "rms": {
+            "min": 0.002,
+            "max": 2.0
+          },
+          "dcAbsMax": 0.05
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-waveguide-string-d21-pitch-midi69-and-midi108-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { waveguideString } from \"gedk/std/physical\";\nfunction WaveguideMidHighPitchProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<2> => {\n    const a4 = waveguideString(input[0], 440.0, {\n      rt60Ms: 2000,\n      brightness: 0.6,\n      dispersion: 0,\n      position: 0.25,\n    });\n    const c8 = waveguideString(input[0], 4186.01, {\n      rt60Ms: 1500,\n      brightness: 0.75,\n      dispersion: 0,\n      position: 0.25,\n    });\n    return bus(a4[0], c8[0]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<WaveguideMidHighPitchProbe name=\"WaveguideMidHighPitchProbe\" inputs={[\"In\"]} outputs={[\"A4\", \"C8\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 60.0,
+        "channels": [
+          {
+            "kind": "impulse",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 4.0,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 3.0,
+            "skipMs": 5.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 4.0,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 5.0,
+            "skipMs": 3.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-waveguide-string-d21-rt60-and-brightness",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, host, useDsp } from \"gedk/std\";\nimport { svfHighpass } from \"gedk/std/filters\";\nimport { waveguideString } from \"gedk/std/physical\";\nfunction WaveguideRt60BrightProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<4> => {\n    const exc = input[0] * (host.sampleRate / 48000);\n    const shortDecay = waveguideString(exc, 220, { rt60Ms: 40, brightness: 0.6, dispersion: 0, position: 0.25 });\n    const longDecay = waveguideString(exc, 220, { rt60Ms: 3000, brightness: 0.6, dispersion: 0, position: 0.25 });\n    const bright = waveguideString(exc, 220, { rt60Ms: 1500, brightness: 0.95, dispersion: 0, position: 0.25 });\n    const dark = waveguideString(exc, 220, { rt60Ms: 1500, brightness: 0.05, dispersion: 0, position: 0.25 });\n    const brightHf = svfHighpass<1>(1500, 0)(bus(bright[0])).value();\n    const darkHf = svfHighpass<1>(1500, 0)(bus(dark[0])).value();\n    return bus(shortDecay[0], longDecay[0], brightHf, darkHf);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<WaveguideRt60BrightProbe name=\"WaveguideRt60BrightProbe\" inputs={[\"In\"]} outputs={[\"Short\", \"Long\", \"BrightHf\", \"DarkHf\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 150.0,
+        "channels": [
+          {
+            "kind": "impulse",
+            "amplitude": 2.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "silentAfter": {
+            "ms": 110.0,
+            "threshold": 0.01
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.015,
+            "max": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.006,
+            "max": 1.0
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.004
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-waveguide-string-d21-dispersion-and-position",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, host, useDsp } from \"gedk/std\";\nimport { waveguideString } from \"gedk/std/physical\";\nfunction WaveguideDispPosProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<4> => {\n    const exc = input[0] * (host.sampleRate / 48000);\n    const plain = waveguideString(exc, 220, { rt60Ms: 1500, brightness: 0.6, dispersion: 0, position: 0.25 });\n    const stiff = waveguideString(exc, 220, { rt60Ms: 1500, brightness: 0.6, dispersion: 0.6, position: 0.25 });\n    const bridge = waveguideString(exc, 220, { rt60Ms: 1500, brightness: 0.6, dispersion: -0.6, position: 0.25 });\n    const altPos = waveguideString(exc, 220, { rt60Ms: 1500, brightness: 0.6, dispersion: 0, position: 0.45 });\n    return bus(stiff[0] - plain[0], bridge[0] - plain[0], altPos[1] - plain[1], altPos[0] - plain[0]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<WaveguideDispPosProbe name=\"WaveguideDispPosProbe\" inputs={[\"In\"]} outputs={[\"StiffDiff\", \"BridgeDiff\", \"PosAuxDiff\", \"PosMainDiff\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 150.0,
+        "channels": [
+          {
+            "kind": "impulse",
+            "amplitude": 2.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.005,
+            "max": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.001,
+            "max": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.005,
+            "max": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-12
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-bow-exciter-d22b-and-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { svfHighpass } from \"gedk/std/filters\";\nimport { bowExciter } from \"gedk/std/physical\";\nfunction BowProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<8> => {\n    const zero = input[0];\n    const held = input[1];\n    const idle = bowExciter(zero, zero, { velocity: 1, timbre: 0.5, level: 1, shape: 0.7 });\n    const sustained = bowExciter(held, held, { velocity: 0.8, timbre: 0.5, level: 0.75, shape: 0.7 });\n    const edgeShape = bowExciter(held, held, { velocity: 1, timbre: 0.5, level: 1, shape: 0.4001 });\n    const bright = bowExciter(held, held, { velocity: 1, timbre: 0.9, level: 1, shape: 0.7 });\n    const dark = bowExciter(held, held, { velocity: 1, timbre: 0.05, level: 1, shape: 0.7 });\n    const brightHf = svfHighpass<1>(2000, 0)(bus(bright[0])).value();\n    const darkHf = svfHighpass<1>(2000, 0)(bus(dark[0])).value();\n    return bus(idle[0], idle[1], sustained[0], sustained[1], edgeShape[0], edgeShape[1], brightHf, darkHf);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<BowProbe name=\"BowProbe\" inputs={[\"Zero\", \"Held\"]} outputs={[\"IdleA\", \"IdleS\", \"SusA\", \"SusS\", \"D22bA\", \"D22bS\", \"BrightHf\", \"DarkHf\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 1500.0,
+        "channels": [
+          {
+            "kind": "silence"
+          },
+          {
+            "kind": "step",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-12
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-12
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 3.0,
+          "rms": {
+            "min": 0.08,
+            "max": 1.5
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.62,
+          "rms": {
+            "min": 0.45,
+            "max": 0.61
+          }
+        },
+        {
+          "allFinite": true,
+          "silentAfter": {
+            "ms": 1350.0,
+            "threshold": 0.02
+          }
+        },
+        {
+          "allFinite": true,
+          "silentAfter": {
+            "ms": 1350.0,
+            "threshold": 0.005
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.08,
+            "max": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.02
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-blow-exciter-d22bc-and-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { blowExciter } from \"gedk/std/physical\";\nfunction BlowProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<4> => {\n    const zero = input[0];\n    const held = input[1];\n    const idle = blowExciter(zero, zero, 220, { velocity: 1, timbre: 0.5, flow: 0.5, damping: 0.5, shape: 0.7 });\n    const sustained = blowExciter(held, zero, 220, { velocity: 1, timbre: 0.5, flow: 0.5, damping: 0.5, shape: 0.7 });\n    const edgeShape = blowExciter(held, held, 220, { velocity: 1, timbre: 0.5, flow: 0.5, damping: 0.5, shape: 0.4001 });\n    const lowNote = blowExciter(held, zero, 55, { velocity: 1, timbre: 0.5, flow: 0.5, damping: 0.5, shape: 0.7 });\n    return bus(idle, sustained, edgeShape, lowNote);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<BlowProbe name=\"BlowProbe\" inputs={[\"Zero\", \"Held\"]} outputs={[\"Idle\", \"Sustained\", \"D22bShape\", \"LowNote\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 1500.0,
+        "channels": [
+          {
+            "kind": "silence"
+          },
+          {
+            "kind": "step",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-12
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 5.0,
+          "rms": {
+            "min": 0.05,
+            "max": 2.5
+          },
+          "dcAbsMax": 0.2
+        },
+        {
+          "allFinite": true,
+          "silentAfter": {
+            "ms": 1350.0,
+            "threshold": 0.02
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 5.0,
+          "rms": {
+            "min": 0.05,
+            "max": 2.5
+          },
+          "dcAbsMax": 0.2
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-strike-exciter-d22d-and-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { strikeExciter } from \"gedk/std/physical\";\nfunction StrikeProbe() {\n  useDsp((input: SignalBus<3>): SignalBus<4> => {\n    const zero = input[0];\n    const held = input[1];\n    const imp = input[2];\n    const heldHit = strikeExciter(held, held, { velocity: 1, timbre: 0.6, hardness: 0.5 });\n    const muted = strikeExciter(imp, zero, { velocity: 1, timbre: 0.6, hardness: 0.0 });\n    const idle = strikeExciter(zero, held, { velocity: 1, timbre: 0.6, hardness: 0.5 });\n    return bus(heldHit[0], heldHit[1], muted[1], idle[0]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<StrikeProbe name=\"StrikeProbe\" inputs={[\"Zero\", \"Held\", \"Imp\"]} outputs={[\"HeldHit\", \"HeldMute\", \"ReleasedMute\", \"Idle\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 120.0,
+        "channels": [
+          {
+            "kind": "silence"
+          },
+          {
+            "kind": "step",
+            "amplitude": 1.0,
+            "offset": 0
+          },
+          {
+            "kind": "impulse",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 5.0,
+          "rms": {
+            "min": 0.01,
+            "max": 1.5
+          },
+          "silentAfter": {
+            "ms": 80.0,
+            "threshold": 0.002
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-12
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.125,
+          "rms": {
+            "min": 0.08,
+            "max": 0.125
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-12
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-pluck-exciter-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { pluckExciter } from \"gedk/std/physical\";\nfunction PluckExactProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<1> =>\n    bus(pluckExciter(input[0], 2000, { cutoffHz: 4000, position: 1.0, velocity: 1.0 })),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<PluckExactProbe name=\"PluckExactProbe\" inputs={[\"Trig\"]} outputs={[\"Out\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.0,
+          0.046918091854,
+          0.12830559441,
+          0.089176059735,
+          -0.058965255378,
+          -0.143403314228,
+          -0.155771532549
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-physical-pluck-exciter-d22a-low-note-and-held-trigger",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { pluckExciter } from \"gedk/std/physical\";\nfunction PluckD22aProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<2> => {\n    const lowPluck = pluckExciter(input[0], 55, { cutoffHz: 6000, position: 0.9, velocity: 1 });\n    const idle = pluckExciter(input[1], 55, { cutoffHz: 6000, position: 0.9, velocity: 1 });\n    return bus(lowPluck, idle);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<PluckD22aProbe name=\"PluckD22aProbe\" inputs={[\"HeldTrig\", \"Zero\"]} outputs={[\"LowPluck\", \"Idle\"]} />);\n"
+      },
+      "sampleRate": 96000.0,
+      "stimulus": {
+        "frames": 6000,
+        "channels": [
+          {
+            "kind": "step",
+            "amplitude": 1.0,
+            "offset": 0
+          },
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 4.0,
+          "rms": {
+            "min": 0.05,
+            "max": 1.5,
+            "startFrame": 400,
+            "endFrame": 1200
+          },
+          "silentAfter": {
+            "frame": 4600,
+            "threshold": 0.002
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-12
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-pluck-exciter-multi-sr-and-cutoff-hz",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { svfHighpass } from \"gedk/std/filters\";\nimport { pluckExciter } from \"gedk/std/physical\";\nfunction PluckMultiSrProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<3> => {\n    const bright = pluckExciter(input[0], 220, { cutoffHz: 8000, position: 0.3, velocity: 1 });\n    const dark = pluckExciter(input[0], 220, { cutoffHz: 300, position: 0.3, velocity: 1 });\n    const brightHf = svfHighpass<1>(2000, 0)(bus(bright)).value();\n    const darkHf = svfHighpass<1>(2000, 0)(bus(dark)).value();\n    return bus(bright, brightHf, darkHf);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<PluckMultiSrProbe name=\"PluckMultiSrProbe\" inputs={[\"HeldTrig\"]} outputs={[\"Bright\", \"BrightHf\", \"DarkHf\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 120.0,
+        "channels": [
+          {
+            "kind": "step",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 4.0,
+          "rms": {
+            "min": 0.01,
+            "max": 1.5
+          },
+          "silentAfter": {
+            "ms": 90.0,
+            "threshold": 0.002
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.01,
+            "max": 1.5
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.003
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-adversarial-all-finite-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp, useParam } from \"gedk/std\";\nimport { blowExciter, bowExciter, modalBank, pluckExciter, strikeExciter, waveguideString } from \"gedk/std/physical\";\nfunction PhysicalAdversarial() {\n  const freq = useParam({ id: \"freq\", name: \"Freq\", default: 220, min: 20, max: 10000, step: 1 });\n  const p1 = useParam({ id: \"p1\", name: \"P1\", default: 0.5, min: 0, max: 1, step: 0.01 });\n  const p2 = useParam({ id: \"p2\", name: \"P2\", default: 0.5, min: -1, max: 1, step: 0.01 });\n  const p3 = useParam({ id: \"p3\", name: \"P3\", default: 2000, min: 10, max: 20000, step: 1 });\n  const gate = useParam({ id: \"gate\", name: \"Gate\", default: 1, min: 0, max: 1, step: 1 });\n  const trig = useParam({ id: \"trig\", name: \"Trig\", default: 1, min: 0, max: 1, step: 1 });\n  useDsp(\n    (input: SignalBus<1>, p: { freq: Signal; p1: Signal; p2: Signal; p3: Signal; gate: Signal; trig: Signal }): SignalBus<8> => {\n      const mb = modalBank(input[0], p.freq, { modes: 6, stiffness: p.p1, brightness: p.p2, damping: p.p1, position: p.p2 });\n      const wg = waveguideString(input[0], p.freq, { rt60Ms: p.p3, brightness: p.p1, dispersion: p.p2, position: p.p1 });\n      const bw = bowExciter(p.gate, p.trig, { velocity: p.p1, timbre: p.p2, level: p.p1, shape: p.p2 });\n      const bl = blowExciter(p.gate, p.trig, p.freq, { velocity: p.p1, timbre: p.p2, flow: p.p1, damping: p.p2, shape: p.p1 });\n      const st = strikeExciter(p.trig, p.gate, { velocity: p.p1, timbre: p.p2, hardness: p.p1 });\n      const pl = pluckExciter(p.trig, p.freq, { cutoffHz: p.p3, position: p.p1, velocity: p.p2 });\n      return bus(mb[0], mb[1], wg[0], wg[1], bw[0], bl, st[0], pl);\n    },\n    { freq, p1, p2, p3, gate, trig },\n  );\n  return <Box width={64} height={64}><Knob param={freq} /></Box>;\n}\nexport default createPlugin(<PhysicalAdversarial name=\"PhysicalAdversarial\" inputs={[\"In\"]} outputs={[\"M0\", \"M1\", \"W0\", \"W1\", \"Bow\", \"Blow\", \"Strike\", \"Pluck\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "freq": 220.0,
+        "p1": 0.5,
+        "p2": 0.5,
+        "p3": 2000.0,
+        "gate": 1.0,
+        "trig": 1.0
+      },
+      "paramScript": [
+        {
+          "frame": 16,
+          "param": "freq",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "p1",
+          "value": "Infinity"
+        },
+        {
+          "frame": 16,
+          "param": "p2",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 16,
+          "param": "p3",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "gate",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "trig",
+          "value": "Infinity"
+        },
+        {
+          "frame": 64,
+          "param": "freq",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 64,
+          "param": "p1",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 64,
+          "param": "p2",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 64,
+          "param": "p3",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 64,
+          "param": "gate",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 64,
+          "param": "trig",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 128,
+          "param": "freq",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 128,
+          "param": "p1",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 128,
+          "param": "p2",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 128,
+          "param": "p3",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 128,
+          "param": "gate",
+          "value": 1.0
+        },
+        {
+          "frame": 128,
+          "param": "trig",
+          "value": 0.0
+        },
+        {
+          "frame": 192,
+          "param": "freq",
+          "value": 440.0
+        },
+        {
+          "frame": 192,
+          "param": "p1",
+          "value": 0.5
+        },
+        {
+          "frame": 192,
+          "param": "p2",
+          "value": 0.25
+        },
+        {
+          "frame": 192,
+          "param": "p3",
+          "value": 1000.0
+        },
+        {
+          "frame": 192,
+          "param": "gate",
+          "value": 1.0
+        },
+        {
+          "frame": 192,
+          "param": "trig",
+          "value": 1.0
+        }
+      ],
+      "stimulus": {
+        "frames": 256,
+        "channels": [
+          {
+            "kind": "noise",
+            "seed": 777,
+            "amplitude": 0.8
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 50.0
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 50.0
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 20.0
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 20.0
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 20.0
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 20.0
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 20.0
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 20.0
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-physical-modal-bank-midi21-and-midi108-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { modalBank } from \"gedk/std/physical\";\nfunction ModalMidi21108Probe() {\n  useDsp((input: SignalBus<1>): SignalBus<2> => {\n    const m21 = modalBank(input[0], 27.5, {\n      modes: 8,\n      stiffness: 0.27,\n      brightness: 0.6,\n      damping: 0.75,\n      position: 0.25,\n    });\n    const m108 = modalBank(input[0], 4186.01, {\n      modes: 8,\n      stiffness: 0.27,\n      brightness: 0.6,\n      damping: 0.75,\n      position: 0.25,\n    });\n    return bus(m21[0], m108[0]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<ModalMidi21108Probe name=\"ModalMidi21108Probe\" inputs={[\"In\"]} outputs={[\"M21\", \"M108\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 160.0,
+        "channels": [
+          {
+            "kind": "impulse",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 4.0,
+          "rms": {
+            "min": 0.0005,
+            "max": 2.0
+          },
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 10.0,
+            "skipMs": 10.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 4.0,
+          "rms": {
+            "min": 0.002,
+            "max": 2.0
+          },
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 15.0,
+            "skipMs": 2.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    }
+  ]
+}

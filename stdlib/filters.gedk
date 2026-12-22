@@ -1,0 +1,747 @@
+/**
+ * Zero-delay-feedback (ZDF) state-variable filters, nonlinear ladder and saturating
+ * SVFs, Linkwitz-Riley crossover, resonant filter bank, channel vocoder, one-pole
+ * filters, RBJ biquads, and DC blocker.
+ *
+ * Portions derived from Mutable Instruments `stmlib` and `eurorack`
+ * (`stmlib/dsp/filter.h`, `streams/svf.cc`, `warps/dsp/filter_bank.cc`,
+ * `warps/dsp/vocoder.cc`). Copyright 2012-2021 Emilie Gillet, MIT License.
+ */
+
+import type { DspStage } from "./combinators.gedk";
+import {
+  clamp,
+  dbToGain,
+  dcBlock,
+  onePoleCoef,
+  rateScaledCoef,
+  safeDiv,
+  safeNum,
+  tanhClip,
+} from "./math.gedk";
+
+function safeSr(): Signal {
+  return clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+}
+
+function safeCutoff(hz: Signal): Signal {
+  return clamp(safeNum(hz, 1000), 10, safeSr() * 0.45);
+}
+
+function safeRes(res: Signal): Signal {
+  return clamp(safeNum(res, 0), 0, 0.98);
+}
+
+function safeQ(q: Signal): Signal {
+  return clamp(safeNum(q, 0.7071067811865476), 0.1, 20);
+}
+
+function onePoleLpScalar(x: Signal, cutoffHz: Signal): Signal {
+  const sr = safeSr();
+  const fc = safeCutoff(cutoffHz);
+  const c = Math.exp((-2 * Math.PI * fc) / sr);
+  const inp = safeNum(x, 0);
+  return feedback((prev: Signal): Signal => prev * c + inp * (1 - c));
+}
+
+/** One-pole lowpass filter stage. */
+export function onePoleLowpass<N extends number>(cutoffHz: Signal): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> =>
+    input.map((ch: Signal): Signal => onePoleLpScalar(ch, cutoffHz));
+}
+
+/** One-pole highpass filter stage. */
+export function onePoleHighpass<N extends number>(cutoffHz: Signal): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> =>
+    input.map((ch: Signal): Signal => safeNum(ch, 0) - onePoleLpScalar(ch, cutoffHz));
+}
+
+/**
+ * Cytomic / trapezoidal ZDF SVF core returning `[lp, hp, bp, notch]`.
+ * Unconditionally stable across `[10 Hz, 0.45 * srate]` and `res in [0, 0.98]`.
+ */
+function svfCore(x: Signal, cutoffHz: Signal, res: Signal): SignalBus<4> {
+  const sr = safeSr();
+  const fc = safeCutoff(cutoffHz);
+  const r = safeRes(res);
+  const g = Math.tan((Math.PI * fc) / sr);
+  const k = 2 - 2 * r;
+  const a1 = 1 / (1 + g * (g + k));
+  const a2 = g * a1;
+  const a3 = g * a2;
+  const inp = safeNum(x, 0);
+
+  const states = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const ic1eq = prev[0];
+    const ic2eq = prev[1];
+    const v3 = inp - ic2eq;
+    const v1 = a1 * ic1eq + a2 * v3;
+    const v2 = ic2eq + a2 * ic1eq + a3 * v3;
+    const nextIc1 = 2 * v1 - ic1eq;
+    const nextIc2 = 2 * v2 - ic2eq;
+    return bus(nextIc1, nextIc2, v1, v2);
+  });
+
+  const bp = states[2];
+  const lp = states[3];
+  const hp = inp - k * bp - lp;
+  const notch = lp + hp;
+  return bus(lp, hp, bp, notch);
+}
+
+/** Zero-delay-feedback state-variable lowpass filter stage. */
+export function svfLowpass<N extends number>(cutoffHz: Signal, res: Signal = 0): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> =>
+    input.map((ch: Signal): Signal => svfCore(ch, cutoffHz, res)[0]);
+}
+
+/** Zero-delay-feedback state-variable highpass filter stage. */
+export function svfHighpass<N extends number>(cutoffHz: Signal, res: Signal = 0): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> =>
+    input.map((ch: Signal): Signal => svfCore(ch, cutoffHz, res)[1]);
+}
+
+/** Zero-delay-feedback state-variable bandpass filter stage. */
+export function svfBandpass<N extends number>(cutoffHz: Signal, res: Signal = 0): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> =>
+    input.map((ch: Signal): Signal => svfCore(ch, cutoffHz, res)[2]);
+}
+
+/** Zero-delay-feedback state-variable notch filter stage. */
+export function svfNotch<N extends number>(cutoffHz: Signal, res: Signal = 0): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> =>
+    input.map((ch: Signal): Signal => svfCore(ch, cutoffHz, res)[3]);
+}
+
+/**
+ * Multi-mode ZDF state-variable filter stage.
+ * `mode`: `0 = LP`, `1 = HP`, `2 = BP`, `3 = Notch`.
+ */
+export function svf<N extends number>(
+  mode: Signal,
+  cutoffHz: Signal,
+  res: Signal = 0,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const m = clamp(safeNum(mode, 0), 0, 3);
+    return input.map((ch: Signal): Signal => {
+      const [lp, hp, bp, notch] = svfCore(ch, cutoffHz, res);
+      return select(m < 0.5, lp, select(m < 1.5, hp, select(m < 2.5, bp, notch)));
+    });
+  };
+}
+
+function biquadTdf2(
+  x: Signal,
+  b0: Signal,
+  b1: Signal,
+  b2: Signal,
+  a1: Signal,
+  a2: Signal,
+): Signal {
+  const inp = safeNum(x, 0);
+  const st = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+    const s1 = prev[0];
+    const s2 = prev[1];
+    const y = b0 * inp + s1;
+    const nextS1 = b1 * inp - a1 * y + s2;
+    const nextS2 = b2 * inp - a2 * y;
+    return bus(nextS1, nextS2, y);
+  });
+  return st[2];
+}
+
+/** Second-order RBJ biquad lowpass filter stage. */
+export function biquadLowpass<N extends number>(
+  cutoffHz: Signal,
+  q: Signal = 0.7071067811865476,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const fc = safeCutoff(cutoffHz);
+    const qv = safeQ(q);
+    const w0 = (2 * Math.PI * fc) / sr;
+    const cw = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * qv);
+    const invA0 = 1 / (1 + alpha);
+    const b0 = ((1 - cw) * 0.5) * invA0;
+    const b1 = (1 - cw) * invA0;
+    const b2 = b0;
+    const a1 = (-2 * cw) * invA0;
+    const a2 = (1 - alpha) * invA0;
+    return input.map((ch: Signal): Signal => biquadTdf2(ch, b0, b1, b2, a1, a2));
+  };
+}
+
+/** Second-order RBJ biquad highpass filter stage. */
+export function biquadHighpass<N extends number>(
+  cutoffHz: Signal,
+  q: Signal = 0.7071067811865476,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const fc = safeCutoff(cutoffHz);
+    const qv = safeQ(q);
+    const w0 = (2 * Math.PI * fc) / sr;
+    const cw = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * qv);
+    const invA0 = 1 / (1 + alpha);
+    const b0 = ((1 + cw) * 0.5) * invA0;
+    const b1 = -(1 + cw) * invA0;
+    const b2 = b0;
+    const a1 = (-2 * cw) * invA0;
+    const a2 = (1 - alpha) * invA0;
+    return input.map((ch: Signal): Signal => biquadTdf2(ch, b0, b1, b2, a1, a2));
+  };
+}
+
+/** Second-order RBJ peaking EQ filter stage. */
+export function biquadPeak<N extends number>(
+  cutoffHz: Signal,
+  q: Signal = 1.0,
+  gainDb: Signal = 0,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const fc = safeCutoff(cutoffHz);
+    const qv = safeQ(q);
+    const gDb = clamp(safeNum(gainDb, 0), -36, 36);
+    const a = Math.sqrt(dbToGain(gDb));
+    const w0 = (2 * Math.PI * fc) / sr;
+    const cw = Math.cos(w0);
+    const alpha = Math.sin(w0) / (2 * qv);
+    const invA0 = 1 / (1 + alpha / a);
+    const b0 = (1 + alpha * a) * invA0;
+    const b1 = (-2 * cw) * invA0;
+    const b2 = (1 - alpha * a) * invA0;
+    const a1 = (-2 * cw) * invA0;
+    const a2 = (1 - alpha / a) * invA0;
+    return input.map((ch: Signal): Signal => biquadTdf2(ch, b0, b1, b2, a1, a2));
+  };
+}
+
+/** Second-order RBJ low-shelf EQ filter stage. */
+export function biquadLowShelf<N extends number>(
+  cutoffHz: Signal,
+  gainDb: Signal = 0,
+  slope: Signal = 1.0,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const fc = safeCutoff(cutoffHz);
+    const gDb = clamp(safeNum(gainDb, 0), -36, 36);
+    const s = clamp(safeNum(slope, 1.0), 0.1, 4.0);
+    const a = Math.sqrt(dbToGain(gDb));
+    const w0 = (2 * Math.PI * fc) / sr;
+    const cw = Math.cos(w0);
+    const sw = Math.sin(w0);
+    const rad = Math.max(0, (a + 1 / a) * (1 / s - 1) + 2);
+    const alpha = sw * 0.5 * Math.sqrt(rad);
+    const twoSqrtAAlpha = 2 * Math.sqrt(a) * alpha;
+    const a0 = a + 1 + (a - 1) * cw + twoSqrtAAlpha;
+    const invA0 = 1 / a0;
+    const b0 = a * (a + 1 - (a - 1) * cw + twoSqrtAAlpha) * invA0;
+    const b1 = 2 * a * (a - 1 - (a + 1) * cw) * invA0;
+    const b2 = a * (a + 1 - (a - 1) * cw - twoSqrtAAlpha) * invA0;
+    const a1 = -2 * (a - 1 + (a + 1) * cw) * invA0;
+    const a2 = (a + 1 + (a - 1) * cw - twoSqrtAAlpha) * invA0;
+    return input.map((ch: Signal): Signal => biquadTdf2(ch, b0, b1, b2, a1, a2));
+  };
+}
+
+/** Second-order RBJ high-shelf EQ filter stage. */
+export function biquadHighShelf<N extends number>(
+  cutoffHz: Signal,
+  gainDb: Signal = 0,
+  slope: Signal = 1.0,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const fc = safeCutoff(cutoffHz);
+    const gDb = clamp(safeNum(gainDb, 0), -36, 36);
+    const s = clamp(safeNum(slope, 1.0), 0.1, 4.0);
+    const a = Math.sqrt(dbToGain(gDb));
+    const w0 = (2 * Math.PI * fc) / sr;
+    const cw = Math.cos(w0);
+    const sw = Math.sin(w0);
+    const rad = Math.max(0, (a + 1 / a) * (1 / s - 1) + 2);
+    const alpha = sw * 0.5 * Math.sqrt(rad);
+    const twoSqrtAAlpha = 2 * Math.sqrt(a) * alpha;
+    const a0 = a + 1 - (a - 1) * cw + twoSqrtAAlpha;
+    const invA0 = 1 / a0;
+    const b0 = a * (a + 1 + (a - 1) * cw + twoSqrtAAlpha) * invA0;
+    const b1 = -2 * a * (a - 1 + (a + 1) * cw) * invA0;
+    const b2 = a * (a + 1 + (a - 1) * cw - twoSqrtAAlpha) * invA0;
+    const a1 = 2 * (a - 1 - (a + 1) * cw) * invA0;
+    const a2 = (a + 1 - (a - 1) * cw - twoSqrtAAlpha) * invA0;
+    return input.map((ch: Signal): Signal => biquadTdf2(ch, b0, b1, b2, a1, a2));
+  };
+}
+
+/** Multi-channel DC blocker filter stage. */
+export function dcBlocker<N extends number>(cutoffHz: Signal = 20): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> =>
+    input.map((ch: Signal): Signal => dcBlock(ch, cutoffHz));
+}
+
+/**
+ * Simultaneous zero-delay-feedback SVF outputs `[lp, bp, hp, notch]` from one shared filter state.
+ *
+ * When `unityPeakBp` is `true`, the bandpass output is scaled by damping `k = 2 - 2 * res`
+ * so its resonant peak stays at unity gain (`1.0`) regardless of `res`.
+ */
+export function svfOutputs(
+  x: Signal,
+  cutoffHz: Signal,
+  res: Signal = 0,
+  unityPeakBp: boolean = false,
+): SignalBus<4> {
+  const r = safeRes(res);
+  const k = 2 - 2 * r;
+  const [lp, hp, bp, notch] = svfCore(x, cutoffHz, r);
+  const bpOut = unityPeakBp ? bp * k : bp;
+  return bus(lp, bpOut, hp, notch);
+}
+
+/**
+ * Continuous LP (`0`) → BP (`0.5`) → HP (`1`) morphing ZDF SVF stage.
+ */
+export function svfMorph<N extends number = 2>(
+  cutoffHz: Signal,
+  res: Signal = 0,
+  morph: Signal = 0,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const m = clamp(safeNum(morph, 0), 0, 1);
+    const lpGain = Math.max(1 - 2 * m, 0);
+    const bpGain = 1 - 2 * Math.abs(m - 0.5);
+    const hpGain = Math.max(2 * m - 1, 0);
+    return input.map((ch: Signal): Signal => {
+      const [lp, hp, bp] = svfCore(ch, cutoffHz, res);
+      return lpGain * lp + bpGain * bp + hpGain * hp;
+    });
+  };
+}
+
+/**
+ * Fourth-order Linkwitz-Riley (LR4) crossover returning `[low, high]`.
+ *
+ * Each band has `-6 dB` (`0.5`) magnitude at `cutoffHz` and `24 dB/oct` stopband slopes,
+ * and `low + high` sums to a flat-magnitude allpass response across the spectrum.
+ */
+export function crossover(x: Signal, cutoffHz: Signal): SignalBus<2> {
+  const bwRes = 1 - Math.SQRT1_2;
+  const inp = safeNum(x, 0);
+  const lp1 = svfCore(inp, cutoffHz, bwRes)[0];
+  const low = svfCore(lp1, cutoffHz, bwRes)[0];
+  const hp1 = svfCore(inp, cutoffHz, bwRes)[1];
+  const high = svfCore(hp1, cutoffHz, bwRes)[1];
+  return bus(low, high);
+}
+
+/**
+ * Nonlinear 4-pole TPT/ZDF transistor-ladder lowpass filter stage (`24 dB/oct`).
+ *
+ * Uses zero-delay-feedback trapezoidal integration so cutoff and self-oscillation
+ * remain accurately tuned across `44.1–192 kHz`, bounded `tanhClip` saturation in
+ * the feedback path, and optional DC passband-gain compensation (`passbandComp in [0, 1]`).
+ */
+export function ladderLowpass<N extends number = 2>(
+  cutoffHz: Signal,
+  res: Signal = 0,
+  drive: Signal = 1,
+  passbandComp: Signal = 0,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const fc = safeCutoff(cutoffHz);
+    const g = Math.tan((Math.PI * fc) / sr);
+    const G = g / (1 + g);
+    const oneMinusG = 1 - G;
+    const G2 = G * G;
+    const G3 = G2 * G;
+    const G4 = G2 * G2;
+    const r = clamp(safeNum(res, 0), 0, 1);
+    const k = r * 4.08;
+    const drv = clamp(safeNum(drive, 1), 0.1, 20);
+    const comp = clamp(safeNum(passbandComp, 0), 0, 1);
+    const invDenom = 1 / (1 + k * G4);
+    const inGain = drv * (1 + comp * k);
+
+    return input.map((ch: Signal): Signal => {
+      const inp = safeNum(ch, 0);
+      const states = feedback<5>((prev: SignalBus<5>): SignalBus<5> => {
+        const s0 = prev[0];
+        const s1 = prev[1];
+        const s2 = prev[2];
+        const s3 = prev[3];
+        const S = oneMinusG * (G3 * s0 + G2 * s1 + G * s2 + s3);
+        const u = tanhClip((inp * inGain - k * S) * invDenom);
+        const y0 = G * u + oneMinusG * s0;
+        const y1 = G * y0 + oneMinusG * s1;
+        const y2 = G * y1 + oneMinusG * s2;
+        const y3 = G * y2 + oneMinusG * s3;
+        return bus(2 * y0 - s0, 2 * y1 - s1, 2 * y2 - s2, 2 * y3 - s3, y3);
+      });
+      return states[4];
+    });
+  };
+}
+
+/**
+ * Saturating Chamberlin state-variable filter stage with bounded `tanhClip`
+ * saturation inside every integrator loop.
+ *
+ * `mode`: `0 = LP`, `1 = HP`, `2 = BP`, `3 = Notch`.
+ */
+export function saturatingSvf<N extends number = 2>(
+  cutoffHz: Signal,
+  res: Signal = 0,
+  drive: Signal = 1,
+  mode: Signal = 0,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const fc = clamp(safeNum(cutoffHz, 1000), 10, sr * 0.25);
+    const f = 2 * Math.sin((Math.PI * fc) / sr);
+    const r = safeRes(res);
+    const maxDamp = Math.min(2, 2 / Math.max(f, 1e-6) - 0.5 * f);
+    const damp = Math.min(2 * (1 - r), Math.max(maxDamp, 0.05));
+    const drv = clamp(safeNum(drive, 1), 0.1, 20);
+    const m = clamp(safeNum(mode, 0), 0, 3);
+
+    return input.map((ch: Signal): Signal => {
+      const x = safeNum(ch, 0) * drv;
+      const states = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+        const lpPrev = prev[0];
+        const bpPrev = prev[1];
+        const rawNotch = x - bpPrev * damp;
+        const lp = tanhClip(lpPrev + f * bpPrev);
+        const hp = tanhClip(rawNotch - lp);
+        const bp = tanhClip(bpPrev + f * hp);
+        return bus(lp, bp, hp);
+      });
+      const lp = states[0];
+      const bp = states[1];
+      const hp = states[2];
+      const notch = lp + hp;
+      return select(m < 0.5, lp, select(m < 1.5, hp, select(m < 2.5, bp, notch)));
+    });
+  };
+}
+
+function svfBpNormQ(x: Signal, cutoffHz: Signal, q: Signal): Signal {
+  const sr = safeSr();
+  const fc = clamp(safeNum(cutoffHz, 1000), 10, sr * 0.44);
+  const qv = clamp(safeNum(q, 4), 0.5, 50);
+  const g = Math.tan((Math.PI * fc) / sr);
+  const k = 1 / qv;
+  const a1 = 1 / (1 + g * (g + k));
+  const a2 = g * a1;
+  const a3 = g * a2;
+  const inp = safeNum(x, 0);
+  const states = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+    const ic1eq = prev[0];
+    const ic2eq = prev[1];
+    const v3 = inp - ic2eq;
+    const v1 = a1 * ic1eq + a2 * v3;
+    const v2 = ic2eq + a2 * ic1eq + a3 * v3;
+    return bus(2 * v1 - ic1eq, 2 * v2 - ic2eq, v1);
+  });
+  return states[2] * k;
+}
+
+function filterBankSum(
+  x: Signal,
+  idx: number,
+  count: number,
+  lo: Signal,
+  ratio: Signal,
+  q: Signal,
+  gains: readonly Signal[] | undefined,
+): Signal {
+  if (idx >= count) {
+    return 0;
+  }
+  const frac = count > 1 ? idx / (count - 1) : 0;
+  const fc = lo * Math.pow(ratio, frac);
+  const bandOut = svfBpNormQ(x, fc, q);
+  const g =
+    gains !== undefined && idx < gains.length
+      ? clamp(safeNum(gains[idx], 1), -10, 10)
+      : 1;
+  return bandOut * g + filterBankSum(x, idx + 1, count, lo, ratio, q, gains);
+}
+
+/**
+ * Parallel N-band resonant ZDF bandpass filter bank stage with log-spaced
+ * center frequencies from `lowHz` to `highHz`.
+ *
+ * `bands` is a compile-time band count clamped to `[1, 32]`. Each band uses a
+ * unity-peak ZDF bandpass filter (`q` in `[0.5, 50]`), weighted by `gains[i]`
+ * when provided (default `1` per band).
+ */
+export function filterBank<N extends number = 2>(
+  bands: number,
+  lowHz: Signal,
+  highHz: Signal,
+  q: Signal = 4,
+  gains?: readonly Signal[],
+): DspStage<N, N> {
+  const numBands = bands < 1 ? 1 : bands > 32 ? 32 : Math.floor(bands);
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = safeSr();
+    const lo = clamp(safeNum(lowHz, 100), 10, sr * 0.44);
+    const hi = clamp(safeNum(highHz, 8000), lo, sr * 0.44);
+    const ratio = safeDiv(hi, lo, 1, 1e-12);
+    const qv = clamp(safeNum(q, 4), 0.5, 50);
+    return input.map((ch: Signal): Signal =>
+      filterBankSum(safeNum(ch, 0), 0, numBands, lo, ratio, qv, gains),
+    );
+  };
+}
+
+/** Configuration options for the multi-band channel `vocoder` stage. */
+export interface VocoderOpts {
+  /** Compile-time number of filter bands (`[4, 24]`, default `16`). */
+  readonly bands?: number;
+  /** Formant shift in `[0, 1]` (`0.5` neutral, `< 0.5` down, `> 0.5` up; default `0.5`). */
+  readonly formantShift?: Signal;
+  /** Envelope follower release time in milliseconds (`[5, 2000]`, default `80`). */
+  readonly releaseMs?: Signal;
+  /** Freeze band envelopes when `>= 0.5` (default `0`). */
+  readonly freeze?: Signal;
+  /** Compile-time lowest band frequency in Hz (`[40, 2000]`, default `87.307`). */
+  readonly lowHz?: number;
+  /** Compile-time highest band frequency in Hz (`[200, 16000]`, default `7040`). */
+  readonly highHz?: number;
+  /** Spectral tilt / emphasis in `[-1, 1]` (default `0`). */
+  readonly emphasis?: Signal;
+  /** Even/odd band stereo spread in `[0, 1]` (default `0.25`). */
+  readonly stereoWidth?: Signal;
+}
+
+function vocoderBandFilter4(x: Signal, freqHz: number, kind: number): Signal {
+  const sr = safeSr();
+  const fc = clamp(freqHz, 10, sr * 0.44);
+  const g = Math.tan((Math.PI * fc) / sr);
+  const q = kind === 1 ? 4.3 : 0.85;
+  const r = 1 / q;
+  const h = 1 / (1 + r * g + g * g);
+  const inp = safeNum(x, 0);
+
+  const states = feedback<5>((prev: SignalBus<5>): SignalBus<5> => {
+    const s1a = prev[0];
+    const s2a = prev[1];
+    const s1b = prev[2];
+    const s2b = prev[3];
+
+    const hpa = (inp - (r + g) * s1a - s2a) * h;
+    const bpa = g * hpa + s1a;
+    const nextS1a = g * hpa + bpa;
+    const lpa = g * bpa + s2a;
+    const nextS2a = g * bpa + lpa;
+    const mid = kind === 0 ? lpa : kind === 2 ? hpa : bpa * r;
+
+    const hpb = (mid - (r + g) * s1b - s2b) * h;
+    const bpb = g * hpb + s1b;
+    const nextS1b = g * hpb + bpb;
+    const lpb = g * bpb + s2b;
+    const nextS2b = g * bpb + lpb;
+    const out = kind === 0 ? lpb : kind === 2 ? hpb : bpb * r;
+
+    return bus(nextS1a, nextS2a, nextS1b, nextS2b, out);
+  });
+
+  return states[4];
+}
+
+function vocoderAnalysisBand(
+  modulator: Signal,
+  freqHz: number,
+  kind: number,
+  releaseMs: Signal,
+  rateMult: number,
+  freeze: Signal,
+  followerGain: number,
+): Signal {
+  const band = vocoderBandFilter4(modulator, freqHz, kind);
+  const rect = Math.abs(band) * followerGain;
+  const speedScale = Math.pow(rateMult, 0.35);
+  const decayMs = clamp(releaseMs / speedScale, 2, 2000);
+  const attackMs = clamp(decayMs * 0.25, 1, 150);
+  const atkPole = onePoleCoef(attackMs);
+  const relPole = onePoleCoef(decayMs);
+
+  return feedback((prev: Signal): Signal => {
+    const pole = select(rect > prev, atkPole, relPole);
+    const updated = prev * pole + rect * (1 - pole);
+    return select(freeze >= 0.5, prev, updated);
+  });
+}
+
+function buildVocoderEnvs(
+  modulator: Signal,
+  idx: number,
+  numBands: number,
+  lowHz: number,
+  ratio: number,
+  releaseMs: Signal,
+  freeze: Signal,
+  followerGain: number,
+): readonly Signal[] {
+  if (idx >= numBands) {
+    return [];
+  }
+  const frac = numBands > 1 ? idx / (numBands - 1) : 0;
+  const freqHz = lowHz * Math.pow(ratio, frac);
+  const kind = idx === 0 ? 0 : idx === numBands - 1 ? 2 : 1;
+  const rateMult = Math.pow(ratio, frac);
+  const env = vocoderAnalysisBand(
+    modulator,
+    freqHz,
+    kind,
+    releaseMs,
+    rateMult,
+    freeze,
+    followerGain,
+  );
+  return [
+    env,
+    ...buildVocoderEnvs(
+      modulator,
+      idx + 1,
+      numBands,
+      lowHz,
+      ratio,
+      releaseMs,
+      freeze,
+      followerGain,
+    ),
+  ];
+}
+
+function interpVocoderEnv(envs: readonly Signal[], pos: Signal, idx: number): Signal {
+  if (idx >= envs.length) {
+    return 0;
+  }
+  const w = Math.max(0, 1 - Math.abs(pos - idx));
+  return w * envs[idx] + interpVocoderEnv(envs, pos, idx + 1);
+}
+
+function synthVocoderBands(
+  carrier: Signal,
+  envs: readonly Signal[],
+  idx: number,
+  numBands: number,
+  lowHz: number,
+  ratio: number,
+  envInc: Signal,
+  emphasis: Signal,
+): SignalBus<2> {
+  if (idx >= numBands) {
+    return bus(0, 0);
+  }
+  const frac = numBands > 1 ? idx / (numBands - 1) : 0;
+  const freqHz = lowHz * Math.pow(ratio, frac);
+  const kind = idx === 0 ? 0 : idx === numBands - 1 ? 2 : 1;
+  const lastBand = numBands - 1;
+  const rawPos = idx * envInc;
+  const clampedPos = clamp(rawPos, 0, lastBand);
+  const rawEnv = interpVocoderEnv(envs, clampedPos, 0);
+  const over = Math.max(0, rawPos - lastBand);
+  const env = rawEnv / (1 + over);
+  const midIdx = lastBand * 0.5;
+  const tilt = Math.pow(2, emphasis * 2.2 * ((idx - midIdx) / Math.max(midIdx, 1)));
+  const trim = idx === 0 ? 0.85 : idx === lastBand ? 0.35 : 1.0;
+  const bandOut = vocoderBandFilter4(carrier, freqHz, kind) * env * tilt * trim;
+  const rest = synthVocoderBands(
+    carrier,
+    envs,
+    idx + 1,
+    numBands,
+    lowHz,
+    ratio,
+    envInc,
+    emphasis,
+  );
+  const evenAdd = idx % 2 === 0 ? bandOut : 0;
+  const oddAdd = idx % 2 === 1 ? bandOut : 0;
+  return bus(evenAdd + rest[0], oddAdd + rest[1]);
+}
+
+function vocoderLimiter(x: Signal, preGain: Signal): Signal {
+  const s = safeNum(x, 0) * preGain;
+  const atk = rateScaledCoef(0.05, 96000);
+  const rel = rateScaledCoef(0.00002, 96000);
+  const peak = feedback((prev: Signal): Signal => {
+    const cur = select(prev <= 0, 0.5, prev);
+    const mag = Math.abs(s);
+    const c = select(mag > cur, atk, rel);
+    return cur + c * (mag - cur);
+  });
+  const gain = select(peak > 1, safeDiv(1, peak, 1, 1e-9), 1);
+  return tanhClip(0.8 * s * gain);
+}
+
+/**
+ * Multi-band channel vocoder stage (`DspStage<2, 2>`).
+ *
+ * Channel contract:
+ * - `input[0]`: **modulator** (analyzed by the filter bank and envelope followers)
+ * - `input[1]`: **carrier** (shaped by the modulator's band envelopes)
+ * - Output: stereo `[left, right]` with even/odd band spread and bounded `tanhClip` limiting.
+ */
+export function vocoder(opts?: VocoderOpts): DspStage<2, 2> {
+  const rawBands = opts?.bands ?? 16;
+  const numBands = rawBands < 4 ? 4 : rawBands > 24 ? 24 : Math.floor(rawBands);
+  const rawLow = opts?.lowHz ?? 87.30705785825097;
+  const lowHz = rawLow < 40 ? 40 : rawLow > 2000 ? 2000 : rawLow;
+  const rawHigh = opts?.highHz ?? 7040;
+  const highHz = rawHigh < lowHz * 2 ? lowHz * 2 : rawHigh > 16000 ? 16000 : rawHigh;
+  const ratio = highHz / lowHz;
+  const followerGain = Math.sqrt(numBands);
+
+  const formantShiftOpt = opts?.formantShift ?? 0.5;
+  const releaseMsOpt = opts?.releaseMs ?? 80;
+  const freezeOpt = opts?.freeze ?? 0;
+  const emphasisOpt = opts?.emphasis ?? 0;
+  const stereoWidthOpt = opts?.stereoWidth ?? 0.25;
+
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const modulator = safeNum(input[0], 0);
+    const carrier = safeNum(input[1], 0);
+    const shift = clamp(safeNum(formantShiftOpt, 0.5), 0, 1);
+    const relMs = clamp(safeNum(releaseMsOpt, 80), 5, 2000);
+    const frz = clamp(safeNum(freezeOpt, 0), 0, 1);
+    const emph = clamp(safeNum(emphasisOpt, 0), -1, 1);
+    const width = clamp(safeNum(stereoWidthOpt, 0.25), 0, 1) * 0.4;
+    const envInc = 4 * Math.pow(2, -4 * shift);
+
+    const envs = buildVocoderEnvs(
+      modulator,
+      0,
+      numBands,
+      lowHz,
+      ratio,
+      relMs,
+      frz,
+      followerGain,
+    );
+    const summed = synthVocoderBands(
+      carrier,
+      envs,
+      0,
+      numBands,
+      lowHz,
+      ratio,
+      envInc,
+      emph,
+    );
+    const even = summed[0];
+    const odd = summed[1];
+    const outL = vocoderLimiter(even * (1 + width) + odd * (1 - width), 1.4);
+    const outR = vocoderLimiter(even * (1 - width) + odd * (1 + width), 1.4);
+    return bus(outL, outR);
+  };
+}

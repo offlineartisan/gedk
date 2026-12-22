@@ -1,0 +1,4 @@
+interface:
+  display_name: "gedk Native UI"
+  short_description: "Build and test native gedk desktop interfaces"
+  default_prompt: "Use $gedk-native to design and test a native desktop workflow in this gedk project."

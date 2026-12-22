@@ -1,0 +1,85 @@
+[package]
+name = "gedk"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+autobenches = false
+description = "Retained-mode native UI toolkit: entities and views, flexbox layout, focus, keymaps, complex text, and screen-reader accessibility on Wayland, X11, Windows, and macOS"
+readme = "../../README.md"
+
+[features]
+default = ["accessibility", "bundled-fonts", "images", "renderer", "wayland", "x11"]
+wayland = ["gedk-platform/wayland"]
+x11 = ["gedk-platform/x11"]
+accessibility = ["gedk-platform/accessibility"]
+renderer-gpu = ["dep:gedk-renderer", "gedk-renderer/gpu"]
+renderer-software = ["dep:gedk-renderer", "gedk-renderer/software"]
+renderer = ["renderer-gpu", "renderer-software"]
+bundled-fonts = []
+logging = ["dep:log"]
+image-png = []
+images = [
+    "image-png",
+    "dep:image",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+]
+
+windows-manifest = []
+
+[dependencies]
+gedk-platform = { path = "../gedk-platform", default-features = false }
+gedk-renderer = { path = "../gedk-renderer", default-features = false, optional = true }
+taffy = { version = "=0.16.1", default-features = false, features = [
+    "std",
+    "taffy_tree",
+    "flexbox",
+    "grid",
+    "block_layout",
+    "content_size",
+] }
+image = { version = "0.25.1", default-features = false, optional = true }
+log = { version = "0.4", default-features = false, features = ["std"], optional = true }
+
+[dev-dependencies]
+gedk-renderer = { path = "../gedk-renderer" }
+tiny-skia = { version = "0.12", default-features = false, features = ["std"] }
+
+[[example]]
+name = "showcase"
+path = "examples/showcase.rs"
+
+[[example]]
+name = "hello"
+path = "examples/hello.rs"
+
+[[example]]
+name = "form"
+path = "examples/form.rs"
+
+[[example]]
+name = "knob"
+path = "examples/knob.rs"
+
+[[example]]
+name = "image_viewer"
+path = "examples/image_viewer.rs"
+
+[[test]]
+name = "ui_headless_e2e"
+required-features = ["accessibility"]
+
+[[test]]
+name = "features_headless"
+required-features = ["accessibility", "images"]
+
+[[test]]
+name = "ui_live_gpu"
+required-features = ["accessibility", "renderer-gpu"]
+harness = false

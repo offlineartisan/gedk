@@ -1,0 +1,15 @@
+[package]
+name = "gedk-fx-audio"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Reusable real-time audio, MIDI I/O, signal routing, and lock-free driver crate for GEDK"
+
+[dependencies]
+cpal = "0.15"
+midir = "0.9"
+rtrb = "0.2"
+serde = { workspace = true }

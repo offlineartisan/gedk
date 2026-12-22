@@ -1,0 +1,592 @@
+/**
+ * Nonlinear saturation, clipping, overdrive, fuzz, wavefolding, bitcrushing,
+ * ring modulation, cross-modulation, companding quantization, and anti-aliased
+ * sample-rate reduction stages.
+ *
+ * Portions (`ringMod`, `diodeRingMod`, `crossFold`, `digitalXor`, `comparatorMod`,
+ * `crossModulate`, `circuitFolder`, `muLawCrusher`, `rateReducer`) incorporate
+ * algorithms derived from Mutable Instruments `eurorack`
+ * (`warps/dsp/modulator.cc`, `warps/resources/lookup_tables.py`,
+ * `plaits/resources/lookup_tables.py`, `plaits/dsp/fx/sample_rate_reducer.h`,
+ * `clouds/dsp/mu_law.cc`), Copyright 2012-2021 Emilie Gillet, MIT License.
+ */
+
+import type { DspStage } from "./combinators.gedk";
+import { oversample2x } from "./combinators.gedk";
+import { onePoleLowpass } from "./filters.gedk";
+import { clamp, dbToGain, dcBlock, lerp, safeNum, tanhClip } from "./math.gedk";
+import { nextBlepSample, thisBlepSample } from "./osc.gedk";
+
+function safeDrive(driveDb: Signal): Signal {
+  return dbToGain(clamp(safeNum(driveDb, 0), -24, 60));
+}
+
+function safeMix(mix: Signal): Signal {
+  return clamp(safeNum(mix, 1), 0, 1);
+}
+
+/** Smooth hyperbolic-tangent soft clipper stage. */
+export function softClipper<N extends number>(
+  driveDb: Signal = 12,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const drive = safeDrive(driveDb);
+    const m = safeMix(mix);
+    return input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const wet = tanhClip(dry * drive);
+      return dry * (1 - m) + wet * m;
+    });
+  };
+}
+
+/** Hard clipper stage with configurable `ceiling` in `[0.05, 1]`. */
+export function hardClipper<N extends number>(
+  driveDb: Signal = 12,
+  ceiling: Signal = 1,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const drive = safeDrive(driveDb);
+    const ceil = clamp(safeNum(ceiling, 1), 0.05, 1);
+    const m = safeMix(mix);
+    return input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const wet = clamp(dry * drive, -ceil, ceil);
+      return dry * (1 - m) + wet * m;
+    });
+  };
+}
+
+/** Asymmetric tube-style overdrive stage with post-clip tone lowpass. */
+export function overdrive<N extends number>(
+  driveDb: Signal = 18,
+  toneHz: Signal = 4500,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const drive = safeDrive(driveDb);
+    const m = safeMix(mix);
+    const shaped = input.map((ch: Signal): Signal => {
+      const x = safeNum(ch, 0) * drive;
+      const pos = tanhClip(x * 1.15 + 0.12);
+      const neg = tanhClip(x * 0.9 - 0.04);
+      return dcBlock(select(x >= 0, pos, neg), 25);
+    });
+    const toned = onePoleLowpass<N>(toneHz)(shaped);
+    return input.zip(toned, (d: Signal, w: Signal): Signal => {
+      const dry = safeNum(d, 0);
+      return dry * (1 - m) + w * m;
+    });
+  };
+}
+
+/** High-gain asymmetric fuzz stage. */
+export function fuzz<N extends number>(
+  driveDb: Signal = 24,
+  asymmetry: Signal = 0.25,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const drive = safeDrive(driveDb);
+    const asym = clamp(safeNum(asymmetry, 0.25), -0.9, 0.9);
+    const m = safeMix(mix);
+    return input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const driven = dry * drive + asym * 0.2;
+      const wet = dcBlock(tanhClip(driven * 2.5) * 0.85, 25);
+      return dry * (1 - m) + wet * m;
+    });
+  };
+}
+
+/** West-coast sine wavefolder stage. */
+export function wavefolder<N extends number>(
+  driveDb: Signal = 12,
+  symmetry: Signal = 0,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const drive = safeDrive(driveDb);
+    const sym = clamp(safeNum(symmetry, 0), -1, 1);
+    const m = safeMix(mix);
+    return input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const x = clamp(dry * drive + sym * 0.3, -64, 64);
+      const wet = dcBlock(Math.sin(x * Math.PI * 0.5), 25);
+      return dry * (1 - m) + wet * m;
+    });
+  };
+}
+
+/** Bit-depth quantizer and sample-rate-reduction bitcrusher stage. */
+export function bitcrusher<N extends number>(
+  bits: Signal = 8,
+  downsampleFactor: Signal = 4,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const b = clamp(safeNum(bits, 8), 1, 24);
+    const ds = Math.floor(clamp(safeNum(downsampleFactor, 4), 1, 64));
+    const levels = Math.pow(2, b - 1);
+    const invLevels = 1 / levels;
+    const m = safeMix(mix);
+
+    return input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const held = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+        const cnt = prev[0];
+        const sampleHold = prev[1];
+        const trigger = cnt <= 0.5;
+        const q = Math.floor(clamp(dry, -1, 1) * levels + 0.5) * invLevels;
+        const nextHold = select(trigger, q, sampleHold);
+        const nextCnt = select(trigger, ds - 1, cnt - 1);
+        return bus(nextCnt, nextHold);
+      });
+      return dry * (1 - m) + held[1] * m;
+    });
+  };
+}
+
+/**
+ * Multi-mode distortion stage.
+ * `mode`: `0 = Soft`, `1 = Hard`, `2 = Overdrive`, `3 = Fuzz`, `4 = Wavefold`, `5 = Bitcrush`.
+ */
+export function distortion<N extends number>(
+  mode: Signal,
+  driveDb: Signal = 15,
+  toneHz: Signal = 5000,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const md = clamp(safeNum(mode, 0), 0, 5);
+    const dDb = clamp(safeNum(driveDb, 15), -24, 60);
+    const drive = dbToGain(dDb);
+    const m = safeMix(mix);
+    const bits = clamp(16 - dDb * 0.25, 2, 16);
+    const ds = clamp(1 + Math.floor(Math.max(0, dDb) * 0.2), 1, 32);
+
+    const shaped = input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const sSoft = tanhClip(dry * drive);
+      const sHard = clamp(dry * drive, -0.95, 0.95);
+      const xOd = dry * drive;
+      const sOd = select(xOd >= 0, tanhClip(xOd * 1.15 + 0.1), tanhClip(xOd * 0.9 - 0.04));
+      const sFuzz = tanhClip((dry * drive + 0.06) * 2.5) * 0.85;
+      const sFold = Math.sin(clamp(dry * drive, -64, 64) * Math.PI * 0.5);
+      const levels = Math.pow(2, bits - 1);
+      const sCrush = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+        const cnt = prev[0];
+        const sh = prev[1];
+        const trig = cnt <= 0.5;
+        const q = Math.floor(clamp(dry * Math.min(drive, 4), -1, 1) * levels + 0.5) / levels;
+        return bus(select(trig, ds - 1, cnt - 1), select(trig, q, sh));
+      })[1];
+      const raw = select(
+        md < 0.5,
+        sSoft,
+        select(
+          md < 1.5,
+          sHard,
+          select(
+            md < 2.5,
+            sOd,
+            select(md < 3.5, sFuzz, select(md < 4.5, sFold, sCrush)),
+          ),
+        ),
+      );
+      return dcBlock(raw, 25);
+    });
+
+    const toned = onePoleLowpass<N>(toneHz)(shaped);
+    return input.zip(toned, (d: Signal, w: Signal): Signal => {
+      const dry = safeNum(d, 0);
+      return dry * (1 - m) + w * m;
+    });
+  };
+}
+
+function diodeBridgePair(x: Signal): Signal {
+  const dz = Math.abs(x) - 0.667;
+  const pos = dz + Math.abs(dz);
+  return 0.04324765822726063 * pos * pos;
+}
+
+/**
+ * Scalar two-input digital ring modulator with rational soft saturation.
+ *
+ * Computes `ring = 4 * carrier * modulator * (1 + 8 * drive)` and returns
+ * `ring / (1 + |ring|)` strictly bounded in `(-1, 1)`. Returns exact `0` when
+ * either `carrier` or `modulator` is `0`. `drive` is clamped to `[0, 1]`.
+ */
+export function ringMod(
+  carrier: Signal,
+  modulator: Signal,
+  drive: Signal = 0,
+): Signal {
+  const c = safeNum(carrier, 0);
+  const m = safeNum(modulator, 0);
+  const p = clamp(safeNum(drive, 0), 0, 1);
+  const ring = 4 * c * m * (1 + 8 * p);
+  return ring / (1 + Math.abs(ring));
+}
+
+/**
+ * Scalar two-input double-balanced diode-bridge ring modulator model with
+ * conduction dead zone (`|2 * carrier ± modulator| <= 0.667`) and bounded
+ * `tanhClip` saturation.
+ *
+ * Uses the even-symmetric diode-bridge difference
+ * `g(2 * carrier + modulator) - g(2 * carrier - modulator)`, so both carrier
+ * (`modulator === 0`) and modulator (`carrier === 0`) null cleanly to exact `0`.
+ * `drive` is clamped to `[0, 1]` (gain `4..28`).
+ */
+export function diodeRingMod(
+  carrier: Signal,
+  modulator: Signal,
+  drive: Signal = 0.5,
+): Signal {
+  const c = clamp(safeNum(carrier, 0), -1e6, 1e6);
+  const m = clamp(safeNum(modulator, 0), -1e6, 1e6);
+  const p = clamp(safeNum(drive, 0.5), 0, 1);
+  const c2 = 2 * c;
+  const ring = diodeBridgePair(c2 + m) - diodeBridgePair(c2 - m);
+  return tanhClip(ring * (4 + 24 * p));
+}
+
+const FOLD_INV_SCALE = 1 / ((1 + 1 + 0.25) * 1.02);
+
+function bipolarWavefold(u: Signal): Signal {
+  const uc = clamp(safeNum(u, 0), -1, 1);
+  const env = Math.exp(-2.2 * uc * uc);
+  const folded = Math.sin(16.5 * uc) * env + tanhClip(3 * uc) * (1 - env);
+  return tanhClip(1.15 * folded);
+}
+
+/**
+ * Scalar two-input cross-folder that wavefolds the sum plus product of
+ * `carrier` and `modulator` through a Gaussian-windowed sine/tanh transfer
+ * curve with bounded `tanhClip` output saturation.
+ *
+ * `timbre` is clamped to `[0, 1]` and sets fold drive.
+ */
+export function crossFold(
+  carrier: Signal,
+  modulator: Signal,
+  timbre: Signal = 0.5,
+): Signal {
+  const c = clamp(safeNum(carrier, 0), -1e6, 1e6);
+  const m = clamp(safeNum(modulator, 0), -1e6, 1e6);
+  const p = clamp(safeNum(timbre, 0.5), 0, 1);
+  const sum = (c + m + 0.25 * c * m) * (0.02 + p);
+  return bipolarWavefold(sum * FOLD_INV_SCALE);
+}
+
+function toUint16Twos(x: Signal): Signal {
+  const scaled = clamp(x * 32768, -32768, 32767);
+  const s = Math.trunc(scaled);
+  return select(s < 0, s + 65536, s);
+}
+
+function xorBits16(ua: Signal, ub: Signal, weight: number): Signal {
+  if (weight < 1) {
+    return 0;
+  }
+  const ba = select(ua >= weight, 1, 0);
+  const bb = select(ub >= weight, 1, 0);
+  const nextUa = ua - ba * weight;
+  const nextUb = ub - bb * weight;
+  const bit = Math.abs(ba - bb) * weight;
+  return bit + xorBits16(nextUa, nextUb, weight * 0.5);
+}
+
+/**
+ * Scalar two-input full 16-bit bitwise XOR cross-modulation implemented with
+ * exact IEEE-754 floating-point bit arithmetic (identical on JSFX and Rust
+ * across all 16 bits, including LSBs).
+ *
+ * `timbre` is clamped to `[0, 1]`, blending from `(carrier + modulator) * 0.7`
+ * at `0` to full 16-bit two's-complement XOR at `1` (default `1`).
+ */
+export function digitalXor(
+  carrier: Signal,
+  modulator: Signal,
+  timbre: Signal = 1,
+): Signal {
+  const c = clamp(safeNum(carrier, 0), -1e6, 1e6);
+  const m = clamp(safeNum(modulator, 0), -1e6, 1e6);
+  const p = clamp(safeNum(timbre, 1), 0, 1);
+  const xr = xorBits16(toUint16Twos(c), toUint16Twos(m), 32768);
+  const signed = select(xr >= 32768, xr - 65536, xr);
+  const mod = signed / 32768;
+  const sum = (c + m) * 0.7;
+  return lerp(sum, mod, p);
+}
+
+/**
+ * Scalar two-input analog comparator cross-modulation morphing continuously
+ * across four comparison stages (`timbre` clamped to `[0, 1]`, `x = timbre * 2.995`):
+ * 1. Direct minimum `min(modulator, carrier)`
+ * 2. Threshold switch (`carrier > 0.05 ? carrier : modulator`)
+ * 3. Signed max-magnitude window (`|modulator| > |carrier| ? modulator : carrier`)
+ * 4. Rectified max-magnitude window (`|modulator| > |carrier| ? |modulator| : -|carrier|`)
+ */
+export function comparatorMod(
+  carrier: Signal,
+  modulator: Signal,
+  timbre: Signal = 0.5,
+): Signal {
+  const c = clamp(safeNum(carrier, 0), -1e6, 1e6);
+  const m = clamp(safeNum(modulator, 0), -1e6, 1e6);
+  const p = clamp(safeNum(timbre, 0.5), 0, 1);
+  const x = p * 2.995;
+  const direct = select(m < c, m, c);
+  const threshold = select(c > 0.05, c, m);
+  const mBigger = Math.abs(m) > Math.abs(c);
+  const window1 = select(mBigger, m, c);
+  const window2 = select(mBigger, Math.abs(m), -Math.abs(c));
+  return select(
+    x < 1,
+    lerp(direct, threshold, x),
+    select(
+      x < 2,
+      lerp(threshold, window1, x - 1),
+      lerp(window1, window2, x - 2),
+    ),
+  );
+}
+
+function xmodXfade(carrier: Signal, modulator: Signal, timbre: Signal): Signal {
+  const t = clamp(1.04 * timbre - 0.02, 0, 1) * (Math.PI * 0.5);
+  return carrier * Math.cos(t) * Math.SQRT1_2 + modulator * Math.sin(t) * Math.SQRT1_2;
+}
+
+function skewedModulationParameter(algoPos: Signal, timbre: Signal): Signal {
+  const skew = select(
+    algoPos <= 1,
+    algoPos,
+    select(algoPos < 4, 1, clamp(5 - algoPos, 0, 1)),
+  );
+  return timbre * (1 + skew * (timbre - 1));
+}
+
+function crossModRaw(
+  carrier: Signal,
+  modulator: Signal,
+  algo: Signal,
+  timbre: Signal,
+): Signal {
+  const algoPos = algo * 5;
+  const skewed = skewedModulationParameter(algoPos, timbre);
+  const a0 = xmodXfade(carrier, modulator, timbre);
+  const a1 = crossFold(carrier, modulator, skewed);
+  const a2 = diodeRingMod(carrier, modulator, skewed);
+  const a3 = ringMod(carrier, modulator, skewed);
+  const a4 = digitalXor(carrier, modulator, skewed);
+  const a5 = comparatorMod(carrier, modulator, timbre);
+  return select(
+    algoPos < 1,
+    lerp(a0, a1, algoPos),
+    select(
+      algoPos < 2,
+      lerp(a1, a2, algoPos - 1),
+      select(
+        algoPos < 3,
+        lerp(a2, a3, algoPos - 2),
+        select(
+          algoPos < 4,
+          lerp(a3, a4, algoPos - 3),
+          lerp(a4, a5, algoPos - 4),
+        ),
+      ),
+    ),
+  );
+}
+
+/**
+ * 2x-oversampled two-input cross-modulation stage taking `[carrier, modulator]`
+ * and morphing continuously across six algorithms (`algorithm` in `[0, 1]`):
+ * - `0.0`: sine/cosine crossfade
+ * - `0.2`: `crossFold`
+ * - `0.4`: `diodeRingMod` (default)
+ * - `0.6`: `ringMod`
+ * - `0.8`: `digitalXor`
+ * - `1.0`: `comparatorMod`
+ *
+ * Uses 4-tap Lagrange midpoint interpolation and `[0.25, 0.5, 0.25]` decimation
+ * matching `oversample2x` (fixed `1.5`-sample linear-phase latency). Output
+ * channel 0 is the cross-modulated signal and output channel 1 is the
+ * latency-aligned auxiliary sum `(carrier + modulator) * 0.5` filtered through
+ * `oversample2x` so both channels share identical `1.5`-sample group delay.
+ */
+export function crossModulate(
+  algorithm: Signal = 0.4,
+  timbre: Signal = 0.5,
+): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const algo = clamp(safeNum(algorithm, 0.4), 0, 1);
+    const timb = clamp(safeNum(timbre, 0.5), 0, 1);
+
+    const c0 = clamp(safeNum(input[0], 0), -1e6, 1e6);
+    const c1 = z1(c0);
+    const c2 = z1(c1);
+    const c3 = z1(c2);
+    const cMid = (-c3 + 9 * c2 + 9 * c1 - c0) * 0.0625;
+
+    const m0 = clamp(safeNum(input[1], 0), -1e6, 1e6);
+    const m1 = z1(m0);
+    const m2 = z1(m1);
+    const m3 = z1(m2);
+    const mMid = (-m3 + 9 * m2 + 9 * m1 - m0) * 0.0625;
+
+    const yMid = safeNum(crossModRaw(cMid, mMid, algo, timb), 0);
+    const yCur = safeNum(crossModRaw(c1, m1, algo, timb), 0);
+    const yPrev = z1(yCur);
+    const mainOut = 0.25 * yPrev + 0.5 * yMid + 0.25 * yCur;
+
+    const auxOut = oversample2x((x: Signal): Signal => x)((c0 + m0) * 0.5);
+    return bus(mainOut, auxOut);
+  };
+}
+
+function buchlaDeadband(vIn: Signal, rIn: number, rLoad: number): Signal {
+  const rFb = 150000;
+  const vSat = 10.47;
+  const vOut = clamp(-(rFb / rIn) * vIn, -vSat, vSat);
+  return (vIn * rFb * rLoad + vOut * rIn * rLoad) / (rFb * rLoad + rIn * rLoad + rIn * rFb);
+}
+
+function buchlaDiodeFoldCore(vIn: Signal): Signal {
+  const s1 = buchlaDeadband(vIn, 10000, 100000);
+  const s2 = buchlaDeadband(vIn, 49900, 44200);
+  const s3 = buchlaDeadband(vIn, 91000, 18000);
+  const s4 = buchlaDeadband(vIn, 30000, 71400);
+  const s5 = buchlaDeadband(vIn, 68000, 33000);
+  const s45 = -(33 / 71.4) * s4 - s5 - (33 / 240) * vIn;
+  const sum = -(150 / 100) * s1 - (150 / 44.2) * s2 - (150 / 18) * s3 - (150 / 33) * s45;
+  return sum / (0.3 + Math.abs(sum));
+}
+
+/**
+ * 5-cell Buchla 259 diode-resistor deadband wavefolder stage with diode output
+ * saturation and automatic `dcBlock(..., 25)` when `symmetry` is non-zero.
+ *
+ * Choose `circuitFolder` over `wavefolder` when you want rich, asymmetric-slope
+ * analog West-Coast folding modeled on the 5-stage Buchla 259 circuit; choose
+ * `wavefolder` for a lighter-weight uniform sine wavefolder (`sin(x * pi/2)`).
+ *
+ * `driveDb` is clamped to `[-24, 60]` dB (default `12`), `symmetry` to `[-1, 1]`
+ * (default `0`), and `mix` to `[0, 1]` (default `1`).
+ */
+export function circuitFolder<N extends number>(
+  driveDb: Signal = 12,
+  symmetry: Signal = 0,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const drive = safeDrive(driveDb);
+    const sym = clamp(safeNum(symmetry, 0), -1, 1);
+    const dcMix = clamp(Math.abs(sym) * 100, 0, 1);
+    const m = safeMix(mix);
+    return input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const vIn = clamp(dry * drive + sym * 1.5, -16, 16);
+      const folded = buchlaDiodeFoldCore(vIn);
+      const blocked = dcBlock(folded, 25);
+      const wet = lerp(folded, blocked, dcMix);
+      return dry * (1 - m) + wet * m;
+    });
+  };
+}
+
+/**
+ * ITU-T G.711 μ-law companding quantizer stage with finer amplitude resolution
+ * near `0` and coarser steps near `±1`.
+ *
+ * `steps` is clamped to `[2, 65536]` total bipolar steps (default `64`, i.e.
+ * `32` steps per polarity; `256` matches standard 8-bit G.711 μ-law), `mu` is
+ * clamped to `[1, 1024]` (default `255`), and `mix` to `[0, 1]` (default `1`).
+ */
+export function muLawCrusher<N extends number>(
+  steps: Signal = 64,
+  mu: Signal = 255,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const s = clamp(safeNum(steps, 64), 2, 65536);
+    const halfSteps = Math.floor(s * 0.5);
+    const muVal = clamp(safeNum(mu, 255), 1, 1024);
+    const log1pMu = Math.log(1 + muVal);
+    const invLog1pMu = 1 / log1pMu;
+    const invMu = 1 / muVal;
+    const m = safeMix(mix);
+
+    return input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const clamped = clamp(dry, -1, 1);
+      const ax = Math.abs(clamped);
+      const compressed = Math.log(1 + muVal * ax) * invLog1pMu;
+      const quantized = clamp(Math.floor(compressed * halfSteps + 0.5) / halfSteps, 0, 1);
+      const expanded = (Math.exp(quantized * log1pMu) - 1) * invMu;
+      const wet = select(clamped < 0, -expanded, expanded);
+      return dry * (1 - m) + wet * m;
+    });
+  };
+}
+
+/**
+ * PolyBLEP-corrected sample-rate reducer stage taking `targetRateHz` in Hz
+ * (sample-rate independent across 44.1–192 kHz), with exact dry bypass when
+ * `targetRateHz >= host.sampleRate`.
+ *
+ * Choose `rateReducer` over `bitcrusher` when you want continuously variable
+ * sample-rate reduction in Hz with reduced step aliasing and no bit-depth
+ * quantization; choose `bitcrusher` for combined linear bit-depth crushing and
+ * raw integer sample-and-hold decimation.
+ *
+ * `targetRateHz` is clamped to `[20, host.sampleRate]` Hz (default `8000`) and
+ * `mix` to `[0, 1]` (default `1`).
+ */
+export function rateReducer<N extends number>(
+  targetRateHz: Signal = 8000,
+  mix: Signal = 1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+    const rawRate = safeNum(targetRateHz, 8000);
+    const rateHz = clamp(rawRate, 20, sr);
+    const freqNorm = clamp(rateHz / sr, 20 / 384000, 1);
+    const bypassMix = clamp((freqNorm - 0.96) * 25, 0, 1);
+    const m = safeMix(mix);
+
+    return input.map((ch: Signal): Signal => {
+      const dry = safeNum(ch, 0);
+      const state = feedback<5>((prev: SignalBus<5>): SignalBus<5> => {
+        const phase = prev[0];
+        const held = prev[1];
+        const prevNext = prev[2];
+        const prevIn = prev[3];
+
+        const rawPhase = phase + freqNorm;
+        const wrapped = rawPhase >= 1;
+        const nextPhase = select(wrapped, rawPhase - 1, rawPhase);
+        const t = clamp(nextPhase / freqNorm, 0, 1);
+        const newSample = prevIn + (dry - prevIn) * (1 - t);
+        const disc = newSample - held;
+
+        const thisSample = prevNext + select(wrapped, disc * thisBlepSample(t), 0);
+        const nextHeld = select(wrapped, newSample, held);
+        const nextNext = nextHeld + select(wrapped, disc * nextBlepSample(t), 0);
+        return bus(nextPhase, nextHeld, nextNext, dry, thisSample);
+      });
+      const reduced = state[4];
+      const wet = select(
+        rawRate >= sr,
+        dry,
+        reduced * (1 - bypassMix) + dry * bypassMix,
+      );
+      return dry * (1 - m) + wet * m;
+    });
+  };
+}

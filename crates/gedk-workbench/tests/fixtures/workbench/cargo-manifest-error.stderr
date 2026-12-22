@@ -1,0 +1,5 @@
+error: string values must be quoted, expected literal string
+  --> Cargo.toml:12:11
+   |
+12 | garbage = 
+   |           ^

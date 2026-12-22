@@ -1,0 +1,210 @@
+{
+  "cases": [
+    {
+      "id": "basic-stereo-gain-descriptor",
+      "capability": "core",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Column, Knob } from \"studio-ui-react\";\nimport { createPlugin, useDsp, useParam } from \"gedk/std\";\nfunction Gain() {\n  const gain = useParam({ id: \"gain\", name: \"Gain\", unit: \"x\", default: 1, min: 0, max: 2, step: 0.01 });\n  useDsp((input: SignalBus<2>, p: { gain: Signal }): SignalBus<2> => input.map((x) => x * p.gain), { gain });\n  return <Column width={240} height={140}><Knob param={gain} /></Column>;\n}\nexport default createPlugin(<Gain name=\"Spec Gain\" description=\"Clean stereo gain\" inputs={[\"In L\", \"In R\"]} outputs={[\"Out L\", \"Out R\"]} />);\n"
+      },
+      "expected": {
+        "name": "Spec Gain",
+        "inputs": [
+          "In L",
+          "In R"
+        ],
+        "outputs": [
+          "Out L",
+          "Out R"
+        ],
+        "gfxSize": [
+          240,
+          140
+        ],
+        "params": [
+          {
+            "id": "gain",
+            "wireId": 3165055,
+            "group": "",
+            "name": "Gain",
+            "unit": "x",
+            "default": 1.0,
+            "min": 0.0,
+            "max": 2.0,
+            "step": 0.01,
+            "choices": [],
+            "hidden": false
+          }
+        ],
+        "persistedStates": [],
+        "meters": [],
+        "displayBuffers": []
+      }
+    },
+    {
+      "id": "namespace-scope-and-persisted-state",
+      "capability": "core",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Column, Knob } from \"studio-ui-react\";\nimport { Namespace, createPlugin, useDsp, useParam, usePersistedState, useScope } from \"gedk/std\";\nfunction Band() {\n  const scope = useScope(\"eq\");\n  const cutoff = scope.useParam({ id: \"cutoff\", name: \"Cutoff\", unit: \"Hz\", default: 1000, min: 20, max: 20000, step: 1 });\n  const [_mode, _setMode] = scope.usePersistedState(\"expanded\", true);\n  return <Knob param={cutoff} />;\n}\nfunction App() {\n  const mix = useParam({ name: \"Dry / Wet\", default: 0.5, min: 0, max: 1, step: 0.01 });\n  const [_note, _setNote] = usePersistedState(\"note\", \"init\");\n  useDsp((input: SignalBus<2>, p: { mix: Signal }): SignalBus<2> => input.map((x) => x * p.mix), { mix });\n  return (\n    <Column width={320} height={180}>\n      <Knob param={mix} />\n      <Namespace id=\"left\"><Band /></Namespace>\n    </Column>\n  );\n}\nexport default createPlugin(<App name=\"Scoped EQ\" inputs={[\"L\", \"R\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "expected": {
+        "name": "Scoped EQ",
+        "inputs": [
+          "L",
+          "R"
+        ],
+        "outputs": [
+          "L",
+          "R"
+        ],
+        "gfxSize": [
+          320,
+          180
+        ],
+        "params": [
+          {
+            "id": "dry_wet",
+            "wireId": 1934471890,
+            "group": "",
+            "name": "Dry / Wet",
+            "unit": null,
+            "default": 0.5,
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "choices": [],
+            "hidden": false
+          },
+          {
+            "id": "left.eq.cutoff",
+            "wireId": 1530397256,
+            "group": "left/eq",
+            "name": "Cutoff",
+            "unit": "Hz",
+            "default": 1000.0,
+            "min": 20.0,
+            "max": 20000.0,
+            "step": 1.0,
+            "choices": [],
+            "hidden": false
+          }
+        ],
+        "persistedStates": [
+          {
+            "key": "note",
+            "kind": "string"
+          },
+          {
+            "key": "left.eq.expanded",
+            "kind": "boolean"
+          }
+        ],
+        "meters": [],
+        "displayBuffers": []
+      }
+    },
+    {
+      "id": "telemetry-subscription-and-pruning",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Column, Meter, Scope } from \"studio-ui-react\";\nimport { createPlugin, ringBuffer, useDsp, useSignal } from \"gedk/std\";\nfunction Metered() {\n  const dsp = useDsp((input: SignalBus<2>) => ({\n    output: input,\n    signals: {\n      peak: Math.abs(input[0]),\n      wave: ringBuffer(input[0], 64),\n      unused: Math.abs(input[1]),\n    },\n  }));\n  const peak = useSignal(dsp.peak, { name: \"Peak\", min: 0, max: 1 });\n  const wave = useSignal(dsp.wave, { name: \"Wave\" });\n  return (\n    <Column width={300} height={160}>\n      <Meter value={peak} />\n      <Scope values={wave} samples={63} />\n    </Column>\n  );\n}\nexport default createPlugin(<Metered name=\"Metered\" inputs={[\"L\", \"R\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "expected": {
+        "name": "Metered",
+        "inputs": [
+          "L",
+          "R"
+        ],
+        "outputs": [
+          "L",
+          "R"
+        ],
+        "gfxSize": [
+          300,
+          160
+        ],
+        "params": [],
+        "persistedStates": [],
+        "meters": [
+          {
+            "name": "Peak",
+            "min": 0.0,
+            "max": 1.0
+          }
+        ],
+        "displayBuffers": [
+          {
+            "name": "Wave",
+            "length": 64
+          }
+        ]
+      }
+    },
+    {
+      "id": "plugin-grid-panel-sizes",
+      "capability": "ui",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Knob, PluginGrid } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp, useParam } from \"gedk/std\";\nfunction GridFx() {\n  const a = useParam({ id: \"a\", name: \"A\", default: 0.5, min: 0, max: 1, step: 0.01 });\n  const b = useParam({ id: \"b\", name: \"B\", default: 0.5, min: 0, max: 1, step: 0.01 });\n  useDsp((input: SignalBus<2>, p: { a: Signal; b: Signal }): SignalBus<2> => bus(input[0] * p.a, input[1] * p.b), { a, b });\n  return (\n    <PluginGrid title=\"GridFx\" sm={`a b`} md={`a b`}>\n      <PluginGrid.Area name=\"a\"><Knob param={a} /></PluginGrid.Area>\n      <PluginGrid.Area name=\"b\"><Knob param={b} /></PluginGrid.Area>\n    </PluginGrid>\n  );\n}\nexport default createPlugin(<GridFx name=\"GridFx\" inputs={[\"L\", \"R\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "expected": {
+        "name": "GridFx",
+        "inputs": [
+          "L",
+          "R"
+        ],
+        "outputs": [
+          "L",
+          "R"
+        ],
+        "panelSizes": {
+          "sm": [
+            96,
+            168
+          ],
+          "md": [
+            640,
+            420
+          ],
+          "lg": [
+            960,
+            600
+          ]
+        },
+        "params": [
+          {
+            "id": "a",
+            "wireId": 97,
+            "group": "",
+            "name": "A",
+            "unit": null,
+            "default": 0.5,
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "choices": [],
+            "hidden": false
+          },
+          {
+            "id": "b",
+            "wireId": 98,
+            "group": "",
+            "name": "B",
+            "unit": null,
+            "default": 0.5,
+            "min": 0.0,
+            "max": 1.0,
+            "step": 0.01,
+            "choices": [],
+            "hidden": false
+          }
+        ],
+        "persistedStates": [],
+        "meters": [],
+        "displayBuffers": []
+      }
+    }
+  ]
+}

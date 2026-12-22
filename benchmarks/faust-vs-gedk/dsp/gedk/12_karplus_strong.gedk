@@ -1,0 +1,49 @@
+// 12: Stereo Karplus-Strong fractional-delay plucked waveguide string resonator.
+import { bus, createPlugin, delay, feedback, host, useDsp, useParam } from "gedk/std";
+
+function padeTanh(x: Signal): Signal {
+  const c = Math.min(Math.max(x, -3), 3);
+  const c2 = c * c;
+  return (c * (27 + c2)) / (27 + 9 * c2);
+}
+
+function stringVoice(x: Signal, freq: Signal, fb: Signal, bright: Signal): Signal {
+  const period = Math.min(Math.max(host.sampleRate / freq - 1.5, 2), 2044);
+  const i0 = Math.floor(period);
+  const frac = period - i0;
+  const invBright = 1 - bright;
+
+  const st = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const yPrev = prev[0];
+    const tapPrev = prev[1];
+    const d0 = delay(yPrev, i0, 2047);
+    const d1 = delay(yPrev, i0 + 1, 2047);
+    const tap = d0 + (d1 - d0) * frac;
+    const lp = bright * tap + invBright * tapPrev;
+    const nextY = padeTanh(x * 0.25 + fb * lp);
+    return bus(nextY, tap);
+  });
+  return st[0];
+}
+
+function KarplusStrong() {
+  const freq = useParam({ id: "freq", name: "Freq (Hz)", default: 196, min: 40, max: 2000, scale: "log" });
+  const fb = useParam({ id: "fb", name: "Feedback", default: 0.96, min: 0.5, max: 0.995, step: 0.001 });
+  const bright = useParam({ id: "bright", name: "Brightness", default: 0.5, min: 0.0, max: 1.0, step: 0.01 });
+
+  useDsp(
+    (input: SignalBus<2>, p: { freq: Signal; fb: Signal; bright: Signal }): SignalBus<2> =>
+      bus(
+        stringVoice(input[0], p.freq, p.fb, p.bright),
+        stringVoice(input[1], p.freq * 1.005, p.fb, p.bright),
+      ),
+    { freq, fb, bright },
+  );
+  return null;
+}
+
+export default createPlugin(KarplusStrong, {
+  name: "Karplus-Strong String",
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

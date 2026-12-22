@@ -1,0 +1,11 @@
+[package]
+name = "gedk-fx-spec"
+description = "Authoritative gedk language catalogs, declarations, limits, and embedded gedk/std modules for gedk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

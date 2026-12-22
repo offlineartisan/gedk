@@ -1,0 +1,4 @@
+interface:
+  display_name: "gedk Native Taste"
+  short_description: "Art-direct native music tools from hardware lineages"
+  default_prompt: "Use $gedk-native-taste to art-direct this native music tool from a hardware lineage, improve its hierarchy, reach and feedback, and verify the result in gedk."

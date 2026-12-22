@@ -1,0 +1,25 @@
+[package]
+name = "gedk-platform-dylib"
+version = "0.1.0"
+edition = "2024"
+authors = ["Nicholas Bowen (offlineartisan)"]
+license = "MIT"
+repository = "https://github.com/offlineartisan/gedk"
+rust-version = "1.95"
+publish = false
+description = "Dynamic library wrapper for gedk-platform (and optionally gedk-renderer) enabling fast in-process hot reload of gedk UI and application UI modules"
+
+[lib]
+crate-type = ["dylib"]
+
+[features]
+default = ["gedk-platform/default", "renderer"]
+wayland = ["gedk-platform/wayland"]
+x11 = ["gedk-platform/x11"]
+accessibility = ["gedk-platform/accessibility"]
+rust-xkb = ["gedk-platform/rust-xkb"]
+renderer = ["dep:gedk-renderer"]
+
+[dependencies]
+gedk-platform = { path = "../gedk-platform", default-features = false }
+gedk-renderer = { path = "../gedk-renderer", optional = true }

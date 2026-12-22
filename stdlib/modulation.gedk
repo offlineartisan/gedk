@@ -1,0 +1,925 @@
+/**
+ * Modulation sources, edge detectors, sample-and-hold, easing, keyframes,
+ * function and segment generators, chaotic attractors, clocked random
+ * utilities, pitch/hysteresis quantizers, and fractional tick clocks.
+ *
+ * Portions derived from Mutable Instruments `stmlib` and `eurorack`
+ * (`stmlib/dsp/hysteresis_quantizer.h`, `tides2/ramp_generator.h`,
+ * `stages/segment_generator.cc`, `frames/keyframer.cc`,
+ * `streams/lorenz_generator.cc`, `marbles/random/`).
+ * Copyright 2012-2021 Emilie Gillet, MIT License.
+ */
+
+import { clamp, lerp, onePoleCoef, safeNum } from "./math.gedk";
+
+function warpPhase(tIn: Signal, curveIn: Signal): Signal {
+  const t = clamp(safeNum(tIn, 0), 0, 1);
+  const c = clamp(safeNum(curveIn, 0.5), 0, 1) - 0.5;
+  const flip = c < 0;
+  const x = select(flip, 1 - t, t);
+  const a = 128 * c * c;
+  const denom = 1 + a * x;
+  const y = ((1 + a) * x) / select(denom > 1e-6, denom, 1e-6);
+  return clamp(select(flip, 1 - y, y), 0, 1);
+}
+
+function prngOnEdge(edge: Signal, seed: number): Signal {
+  const initSeed = Math.floor(clamp(safeNum(seed, 12345), 1, 2147483646));
+  const state = feedback((prev: Signal): Signal => {
+    const cur = select(prev < 0.5, initSeed, prev);
+    const stepped = (cur * 48271) % 2147483647;
+    return select(edge > 0.5, stepped, cur);
+  });
+  return state / 2147483647;
+}
+
+function initSlotVal(slot: number, seed: number): Signal {
+  const s = Math.floor(clamp(safeNum(seed, 1337), 1, 2147483646));
+  const raw = (slot + 1) * 0.618033988749895 + (s % 997) * 0.001003;
+  const frac = raw - Math.floor(raw);
+  return 0.06 + 0.88 * frac;
+}
+
+function selectStageLevel(
+  levels: readonly number[],
+  idx: Signal,
+  lo: number,
+  hi: number,
+): Signal {
+  if (lo >= hi) {
+    return clamp(safeNum(levels[lo], 0), -1e6, 1e6);
+  }
+  const mid = Math.floor((lo + hi) * 0.5);
+  return select(
+    idx < mid + 0.5,
+    selectStageLevel(levels, idx, lo, mid),
+    selectStageLevel(levels, idx, mid + 1, hi),
+  );
+}
+
+function selectCascadeNextLevel(
+  levels: readonly number[],
+  idx: Signal,
+  lo: number,
+  hi: number,
+): Signal {
+  if (lo >= hi) {
+    return lo + 1 < levels.length ? clamp(safeNum(levels[lo + 1], 0), -1e6, 1e6) : 0;
+  }
+  const mid = Math.floor((lo + hi) * 0.5);
+  return select(
+    idx < mid + 0.5,
+    selectCascadeNextLevel(levels, idx, lo, mid),
+    selectCascadeNextLevel(levels, idx, mid + 1, hi),
+  );
+}
+
+function selectStageTimeMs(
+  timesMs: readonly number[],
+  idx: Signal,
+  lo: number,
+  hi: number,
+): Signal {
+  if (lo >= hi) {
+    const raw =
+      lo < timesMs.length
+        ? timesMs[lo]
+        : timesMs.length > 0
+          ? timesMs[timesMs.length - 1]
+          : 50;
+    return clamp(safeNum(raw, 50), 0.1, 60000);
+  }
+  const mid = Math.floor((lo + hi) * 0.5);
+  return select(
+    idx < mid + 0.5,
+    selectStageTimeMs(timesMs, idx, lo, mid),
+    selectStageTimeMs(timesMs, idx, mid + 1, hi),
+  );
+}
+
+function selectStageCurve(
+  curves: readonly number[],
+  idx: Signal,
+  lo: number,
+  hi: number,
+): Signal {
+  if (lo >= hi) {
+    const raw = lo < curves.length ? curves[lo] : 0.5;
+    return clamp(safeNum(raw, 0.5), 0, 1);
+  }
+  const mid = Math.floor((lo + hi) * 0.5);
+  return select(
+    idx < mid + 0.5,
+    selectStageCurve(curves, idx, lo, mid),
+    selectStageCurve(curves, idx, mid + 1, hi),
+  );
+}
+
+function selectFromTableRange(
+  table: readonly number[],
+  idx: Signal,
+  lo: number,
+  hi: number,
+): Signal {
+  if (lo >= hi) {
+    return safeNum(table[lo], 0);
+  }
+  const mid = Math.floor((lo + hi) * 0.5);
+  return select(
+    idx < mid + 0.5,
+    selectFromTableRange(table, idx, lo, mid),
+    selectFromTableRange(table, idx, mid + 1, hi),
+  );
+}
+
+function nearestScaleStep(
+  pc: Signal,
+  scale: readonly number[],
+  idx: number,
+  bestCand: Signal,
+  bestDist: Signal,
+): Signal {
+  if (idx >= scale.length) {
+    return bestCand;
+  }
+  const raw = safeNum(scale[idx], 0);
+  const d = raw - 12 * Math.floor(raw / 12);
+  const diff = pc - d;
+  const cand = select(diff > 6, d + 12, select(diff < -6, d - 12, d));
+  const dist = Math.abs(pc - cand);
+  const better = dist < bestDist;
+  return nearestScaleStep(
+    pc,
+    scale,
+    idx + 1,
+    select(better, cand, bestCand),
+    select(better, dist, bestDist),
+  );
+}
+
+/**
+ * Emits a 1-sample pulse (`1` or `0`) on a rising threshold crossing:
+ * `sig > threshold && z1(sig) <= threshold` (default `threshold = 0.5`).
+ */
+export function risingEdge(sig: Signal, threshold: Signal = 0.5): Signal {
+  const x = safeNum(sig, 0);
+  const th = safeNum(threshold, 0.5);
+  const prev = z1(x);
+  return select(x > th && prev <= th, 1, 0);
+}
+
+/**
+ * Emits a 1-sample pulse (`1` or `0`) on a falling threshold crossing:
+ * `sig <= threshold && z1(sig) > threshold` (default `threshold = 0.5`).
+ */
+export function fallingEdge(sig: Signal, threshold: Signal = 0.5): Signal {
+  const x = safeNum(sig, 0);
+  const th = safeNum(threshold, 0.5);
+  const prev = z1(x);
+  return select(x <= th && prev > th, 1, 0);
+}
+
+/**
+ * Latches `input` on each rising edge of `trigger` (`> 0.5`) and holds
+ * that value until the next rising edge.
+ */
+export function sampleHold(input: Signal, trigger: Signal): Signal {
+  const x = safeNum(input, 0);
+  const edge = risingEdge(trigger);
+  return feedback((prev: Signal): Signal => select(edge > 0.5, x, prev));
+}
+
+/**
+ * Pure easing transfer curve on `t` clamped to `[0, 1]`.
+ *
+ * `curve` (clamped `[0, 4]`):
+ * - `0`: linear (`t`)
+ * - `1`: cosine S-curve (`0.5 - 0.5 * cos(pi * t)`)
+ * - `2`: quartic ease-in (`t^4`)
+ * - `3`: quartic ease-out (`1 - (1 - t)^4`)
+ * - `4`: step (`0` for `t < 0.5`, else `1`)
+ */
+export function ease(t: Signal, curve: Signal = 1): Signal {
+  const x = clamp(safeNum(t, 0), 0, 1);
+  const c = clamp(safeNum(curve, 1), 0, 4);
+  const linear = x;
+  const cosine = 0.5 - 0.5 * Math.cos(Math.PI * x);
+  const x2 = x * x;
+  const quartIn = x2 * x2;
+  const inv = 1 - x;
+  const inv2 = inv * inv;
+  const quartOut = 1 - inv2 * inv2;
+  const step = select(x < 0.5, 0, 1);
+  return select(
+    c < 0.5,
+    linear,
+    select(
+      c < 1.5,
+      cosine,
+      select(c < 2.5, quartIn, select(c < 3.5, quartOut, step)),
+    ),
+  );
+}
+
+/**
+ * Interpolates a compile-time array of keyframe values `points` across
+ * `position` in `[0, 1]` using easing `curve` (default `1` = cosine S-curve).
+ */
+export function keyframes(
+  position: Signal,
+  points: readonly number[],
+  curve: Signal = 1,
+): Signal {
+  const n = points.length;
+  if (n === 0) {
+    return 0;
+  }
+  if (n === 1) {
+    return safeNum(points[0], 0);
+  }
+  const pos = clamp(safeNum(position, 0), 0, 1);
+  const scaled = pos * (n - 1);
+  const idx0 = clamp(Math.floor(scaled), 0, n - 2);
+  const frac = clamp(scaled - idx0, 0, 1);
+  const eased = ease(frac, curve);
+  const v0 = selectFromTableRange(points, idx0, 0, n - 2);
+  const v1 = selectFromTableRange(points, idx0 + 1, 1, n - 1);
+  return lerp(v0, v1, eased);
+}
+
+/**
+ * Snaps a continuous note value (semitones / MIDI note) to the nearest pitch
+ * in the compile-time `scale` array of semitone offsets (modulo 12), shifted
+ * by `root` (default `0`).
+ */
+export function quantizePitch(
+  note: Signal,
+  scale: readonly number[],
+  root: Signal = 0,
+): Signal {
+  const n = safeNum(note, 60);
+  const r = safeNum(root, 0);
+  if (scale.length === 0) {
+    return Math.round(n);
+  }
+  const rel = n - r;
+  const oct = Math.floor(rel / 12);
+  const pcRaw = rel - oct * 12;
+  const pc = clamp(pcRaw, 0, 12);
+  const bestCand = nearestScaleStep(pc, scale, 0, 0, 1e9);
+  return oct * 12 + bestCand + r;
+}
+
+/**
+ * Quantizes `value` in `[0, 1]` to a stable integer step index in
+ * `[0, steps - 1]` with Schmitt-trigger hysteresis to suppress boundary chatter.
+ *
+ * Matches Mutable Instruments `stmlib::HysteresisQuantizer2` (`symmetric = true`
+ * uses end-anchored scale `steps - 1`; `symmetric = false` uses equal-width bins
+ * with scale `steps` and offset `-0.5`).
+ */
+export function hysteresisQuantize(
+  value: Signal,
+  steps: Signal,
+  hysteresis: Signal = 0.25,
+  symmetric: boolean = true,
+): Signal {
+  const v = clamp(safeNum(value, 0), -1e6, 1e6);
+  const n = clamp(Math.floor(safeNum(steps, 2)), 1, 1024);
+  const maxIdx = n - 1;
+  const hyst = clamp(safeNum(hysteresis, 0.25), 0, 0.5);
+  const scale = symmetric ? maxIdx : n;
+  const offset = symmetric ? 0 : -0.5;
+  const scaled = v * scale + offset;
+  return feedback((prev: Signal): Signal => {
+    const prevQ = clamp(prev, 0, maxIdx);
+    const hystSign = select(scaled > prevQ, -1, 1);
+    return clamp(Math.floor(scaled + hystSign * hyst + 0.5), 0, maxIdx);
+  });
+}
+
+/**
+ * Fractional phase-accumulator clock emitting the integer number of ticks
+ * occurring during each host sample (`Math.floor(prevPhase + rateHz / sr)`).
+ *
+ * Works both below and above `host.sampleRate` (for example, `53267 Hz` at
+ * `44100 Hz` emits `1` or `2` ticks per sample without dropping ticks).
+ */
+export function tickClock(rateHz: Signal): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const rate = clamp(safeNum(rateHz, 0), 0, 1e8);
+  const inc = rate / sr;
+  const state = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const acc = prev[0] + inc;
+    const ticks = Math.floor(acc);
+    const rem = acc - ticks;
+    return bus(rem, ticks);
+  });
+  return state[1];
+}
+
+/**
+ * Function generator returning `[out, eoa, eoc]` (`SignalBus<3>`):
+ * - `out`: envelope / LFO level in `[0, 1]`
+ * - `eoa`: end-of-attack gate (`1` during hold/fall, `0` during rise and idle)
+ * - `eoc`: 1-sample end-of-cycle pulse (`1` when a cycle completes, `0` otherwise)
+ *
+ * `riseMs` and `fallMs` are durations in milliseconds (`[0.1, 60000]`).
+ * `shape` in `[0, 1]` morphs continuously from logarithmic (`0`) through linear (`0.5`)
+ * to exponential (`1`) using closed-form curve warping (zero table-truncation aliasing).
+ * `mode`: `0` = one-shot (rising-edge `trigger`), `1` = gated (rise/hold while
+ * `trigger > 0.5`, fall on release), `2` = looping (free-running; rising-edge `trigger` syncs).
+ */
+export function functionGenerator(
+  riseMs: Signal,
+  fallMs: Signal,
+  shape: Signal = 0.5,
+  mode: Signal = 0,
+  trigger: Signal = 0,
+): SignalBus<3> {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const rMs = clamp(safeNum(riseMs, 10), 0.1, 60000);
+  const fMs = clamp(safeNum(fallMs, 100), 0.1, 60000);
+  const sh = clamp(safeNum(shape, 0.5), 0, 1);
+  const m = clamp(safeNum(mode, 0), 0, 2);
+  const trig = select(safeNum(trigger, 0) > 0.5, 1, 0);
+  const trigRise = risingEdge(trig);
+
+  const riseInc = 1 / Math.max(1, rMs * 0.001 * sr);
+  const fallInc = 1 / Math.max(1, fMs * 0.001 * sr);
+
+  // Mode 0: one-shot (rising-edge triggered)
+  const st0 = feedback<5>((prev: SignalBus<5>): SignalBus<5> => {
+    const curStage = select(trigRise > 0.5, 1, prev[0]);
+    const curPhase = select(trigRise > 0.5, 0, prev[1]);
+
+    const isRise = curStage > 0.5 && curStage < 1.5;
+    const isFall = curStage > 2.5;
+
+    const rNext = curPhase + riseInc;
+    const rDone = rNext >= 1 - 1e-9;
+    const rOut = warpPhase(select(rDone, 1, rNext), 1 - sh);
+    const rEoa = select(rDone, 1, 0);
+    const rNextStage = select(rDone, 3, 1);
+    const rNextPhase = select(rDone, 0, rNext);
+
+    const fNext = curPhase + fallInc;
+    const fDone = fNext >= 1 - 1e-9;
+    const fOut = 1 - warpPhase(select(fDone, 1, fNext), sh);
+    const fEoa = select(fDone, 0, 1);
+    const fEoc = select(fDone, 1, 0);
+    const fNextStage = select(fDone, 0, 3);
+    const fNextPhase = select(fDone, 0, fNext);
+
+    const nextStage = select(isRise, rNextStage, select(isFall, fNextStage, 0));
+    const nextPhase = select(isRise, rNextPhase, select(isFall, fNextPhase, 0));
+    const out = select(isRise, rOut, select(isFall, fOut, 0));
+    const eoa = select(isRise, rEoa, select(isFall, fEoa, 0));
+    const eoc = select(isFall, fEoc, 0);
+    return bus(nextStage, nextPhase, out, eoa, eoc);
+  });
+
+  // Mode 1: gated (attack/hold while trigger > 0.5, fall on release)
+  const st1 = feedback<5>((prev: SignalBus<5>): SignalBus<5> => {
+    const pStage = prev[0];
+    const pPhase = prev[1];
+    const high = trig > 0.5;
+    const wasIdle = pStage < 0.5;
+    const wasRise = pStage > 0.5 && pStage < 1.5;
+    const wasHold = pStage > 1.5 && pStage < 2.5;
+    const wasFall = pStage > 2.5;
+
+    const curStage = select(
+      high,
+      select(wasHold, 2, 1),
+      select(wasIdle, 0, 3),
+    );
+    const curPhase = select(
+      high,
+      select(wasIdle, 0, select(wasFall, clamp(1 - pPhase, 0, 1), pPhase)),
+      select(wasRise, clamp(1 - pPhase, 0, 1), select(wasHold, 0, pPhase)),
+    );
+
+    const isRise = curStage > 0.5 && curStage < 1.5;
+    const isHold = curStage > 1.5 && curStage < 2.5;
+    const isFall = curStage > 2.5;
+
+    const rNext = curPhase + riseInc;
+    const rDone = rNext >= 1 - 1e-9;
+    const rOut = warpPhase(select(rDone, 1, rNext), 1 - sh);
+    const rEoa = select(rDone, 1, 0);
+    const rNextStage = select(rDone, 2, 1);
+    const rNextPhase = select(rDone, 1, rNext);
+
+    const fNext = curPhase + fallInc;
+    const fDone = fNext >= 1 - 1e-9;
+    const fOut = 1 - warpPhase(select(fDone, 1, fNext), sh);
+    const fEoa = select(fDone, 0, 1);
+    const fEoc = select(fDone, 1, 0);
+    const fNextStage = select(fDone, 0, 3);
+    const fNextPhase = select(fDone, 0, fNext);
+
+    const nextStage = select(
+      isRise,
+      rNextStage,
+      select(isHold, 2, select(isFall, fNextStage, 0)),
+    );
+    const nextPhase = select(
+      isRise,
+      rNextPhase,
+      select(isHold, 1, select(isFall, fNextPhase, 0)),
+    );
+    const out = select(isRise, rOut, select(isHold, 1, select(isFall, fOut, 0)));
+    const eoa = select(isRise, rEoa, select(isHold, 1, select(isFall, fEoa, 0)));
+    const eoc = select(isFall, fEoc, 0);
+    return bus(nextStage, nextPhase, out, eoa, eoc);
+  });
+
+  // Mode 2: looping (free-running continuous phase accumulator)
+  const totalMs = rMs + fMs;
+  const duty = clamp(rMs / totalMs, 1e-4, 1 - 1e-4);
+  const loopInc = clamp(1000 / (totalMs * sr), 1e-9, 0.49);
+  const st2 = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const base = select(trigRise > 0.5, 0, prev[0]);
+    const nextRaw = base + loopInc;
+    const wrapped = nextRaw >= 1;
+    const nextP = select(wrapped, nextRaw - Math.floor(nextRaw), nextRaw);
+    const inRise = nextP < duty;
+    const riseU = clamp(nextP / duty, 0, 1);
+    const fallU = clamp((nextP - duty) / (1 - duty), 0, 1);
+    const out = select(inRise, warpPhase(riseU, 1 - sh), 1 - warpPhase(fallU, sh));
+    const eoa = select(inRise, 0, 1);
+    const eoc = select(wrapped, 1, 0);
+    return bus(nextP, out, eoa, eoc);
+  });
+
+  const out = select(m < 0.5, st0[2], select(m < 1.5, st1[2], st2[1]));
+  const eoa = select(m < 0.5, st0[3], select(m < 1.5, st1[3], st2[2]));
+  const eoc = select(m < 0.5, st0[4], select(m < 1.5, st1[4], st2[3]));
+  return bus(clamp(out, 0, 1), eoa, eoc);
+}
+
+/**
+ * Multi-stage segment generator returning `[value, stageNorm]` (`SignalBus<2>`).
+ *
+ * Uses compile-time per-stage arrays `levels`, `timesMs` (milliseconds), and
+ * `curves` (`[0, 1]`, `0.5` linear). `trigger` is rising-edge detected (`> 0.5`)
+ * so held triggers fire once.
+ *
+ * `mode`:
+ * - `0`: one-shot envelope across all stages on rising edge of `trigger`
+ * - `1`: free-running looping ramp (rising-edge `trigger` resets to stage 0)
+ * - `2`: stepped sequencer with per-stage glide controlled by `curves`
+ * - `3`: decay cascade jumping immediately to `levels[0]` on rising edge and decaying to `0`
+ */
+export function segmentGenerator(
+  levels: readonly number[],
+  timesMs: readonly number[],
+  curves: readonly number[],
+  mode: Signal = 0,
+  trigger: Signal = 0,
+): SignalBus<2> {
+  const n = levels.length;
+  if (n === 0) {
+    return bus(0, 0);
+  }
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const m = clamp(safeNum(mode, 0), 0, 3);
+  const trigRise = risingEdge(trigger);
+  const normDiv = n > 1 ? 1 / (n - 1) : 0;
+  const lastLevel = clamp(safeNum(levels[n - 1], 0), -1e6, 1e6);
+
+  // Mode 0: one-shot
+  const m0 = feedback<7>((prev: SignalBus<7>): SignalBus<7> => {
+    const trig = trigRise > 0.5;
+    const curActive = select(trig, 1, prev[0]);
+    const curStage = select(trig, 0, prev[1]);
+    const curPhase = select(trig, 0, prev[2]);
+    const curStart = select(trig, prev[4], prev[3]);
+
+    const tMs = selectStageTimeMs(timesMs, curStage, 0, n - 1);
+    const inc = 1 / Math.max(1, tMs * 0.001 * sr);
+    const target = selectStageLevel(levels, curStage, 0, n - 1);
+    const curv = selectStageCurve(curves, curStage, 0, n - 1);
+
+    const nextP = curPhase + inc;
+    const done = nextP >= 1 - 1e-9;
+    const pOut = select(done, 1, nextP);
+    const activeVal = lerp(curStart, target, warpPhase(pOut, curv));
+    const isActive = curActive > 0.5;
+
+    const val = select(isActive, activeVal, prev[4]);
+    const stgOut = curStage * normDiv;
+    const hasMore = curStage + 1 < n - 0.5;
+
+    const nextActive = select(isActive, select(done, select(hasMore, 1, 0), 1), 0);
+    const nextStage = select(
+      isActive,
+      select(done, select(hasMore, curStage + 1, n - 1), curStage),
+      curStage,
+    );
+    const nextPhase = select(
+      isActive,
+      select(done, select(hasMore, 0, 1), nextP),
+      curPhase,
+    );
+    const nextStart = select(isActive, select(done, target, curStart), curStart);
+    return bus(nextActive, nextStage, nextPhase, nextStart, val, val, stgOut);
+  });
+
+  // Modes 1 & 2: shared free-running loop / stepped clock
+  const loopSt = feedback<6>((prev: SignalBus<6>): SignalBus<6> => {
+    const trig = trigRise > 0.5;
+    const curStage = select(trig, 0, prev[0]);
+    const curPhase = select(trig, 0, prev[1]);
+    const curStart = select(trig, lastLevel, prev[2]);
+
+    const tMs = selectStageTimeMs(timesMs, curStage, 0, n - 1);
+    const inc = 1 / Math.max(1, tMs * 0.001 * sr);
+    const target = selectStageLevel(levels, curStage, 0, n - 1);
+    const curv = selectStageCurve(curves, curStage, 0, n - 1);
+
+    const nextP = curPhase + inc;
+    const done = nextP >= 1 - 1e-9;
+    const pOut = select(done, 1, nextP);
+    const rampVal = lerp(curStart, target, warpPhase(pOut, curv));
+
+    const nextStage = select(done, select(curStage + 1 >= n - 0.5, 0, curStage + 1), curStage);
+    const nextPhase = select(done, Math.max(0, nextP - 1), nextP);
+    const nextStart = select(done, target, curStart);
+    const stgOut = curStage * normDiv;
+    return bus(nextStage, nextPhase, nextStart, rampVal, target, stgOut);
+  });
+
+  const stepStageIdx = loopSt[5] * (n > 1 ? n - 1 : 0);
+  const stepCurve = selectStageCurve(curves, stepStageIdx, 0, n - 1);
+  const glideMs = (1 - stepCurve) * 80 + 0.5;
+  const glideC = onePoleCoef(glideMs);
+  const stepTarget = loopSt[4];
+  const stepSmooth = feedback(
+    (prev: Signal): Signal => prev * glideC + stepTarget * (1 - glideC),
+  );
+  const stepVal = select(stepCurve >= 0.999, stepTarget, stepSmooth);
+
+  // Mode 3: decay cascade (jumps to levels[0] on rising edge, ramps through levels to 0)
+  const m3 = feedback<5>((prev: SignalBus<5>): SignalBus<5> => {
+    const trig = trigRise > 0.5;
+    const curActive = select(trig, 1, prev[0]);
+    const curStage = select(trig, 0, prev[1]);
+    const curPhase = select(trig, 0, prev[2]);
+
+    const tMs = selectStageTimeMs(timesMs, curStage, 0, n - 1);
+    const inc = 1 / Math.max(1, tMs * 0.001 * sr);
+    const startLvl = selectStageLevel(levels, curStage, 0, n - 1);
+    const endLvl = selectCascadeNextLevel(levels, curStage, 0, n - 1);
+    const curv = selectStageCurve(curves, curStage, 0, n - 1);
+
+    const nextP = curPhase + inc;
+    const done = nextP >= 1 - 1e-9;
+    const pOut = select(done, 1, nextP);
+    const activeVal = lerp(startLvl, endLvl, warpPhase(pOut, curv));
+    const isActive = curActive > 0.5;
+
+    const val = select(isActive, activeVal, 0);
+    const stgOut = select(isActive, curStage * normDiv, 0);
+    const hasMore = curStage + 1 < n - 0.5;
+
+    const nextActive = select(isActive, select(done, select(hasMore, 1, 0), 1), 0);
+    const nextStage = select(isActive, select(done, select(hasMore, curStage + 1, 0), curStage), 0);
+    const nextPhase = select(isActive, select(done, 0, nextP), 0);
+    return bus(nextActive, nextStage, nextPhase, val, stgOut);
+  });
+
+  const outVal = select(
+    m < 0.5,
+    m0[5],
+    select(m < 1.5, loopSt[3], select(m < 2.5, stepVal, m3[3])),
+  );
+  const outStage = select(
+    m < 0.5,
+    m0[6],
+    select(m < 1.5, loopSt[5], select(m < 2.5, loopSt[5], m3[4])),
+  );
+  return bus(outVal, clamp(outStage, 0, 1));
+}
+
+/**
+ * Chaotic Lorenz attractor modulator (`sigma = 10`, `rho = 28`, `beta = 8/3`)
+ * returning bounded bipolar normalized `[x, y, z]` (`SignalBus<3>`, each in `[-1, 1]`).
+ *
+ * Uses a `(0.1, 0, 0)` state offset to escape the `(0, 0, 0)` fixed point from
+ * zero-initialized feedback and clamps Euler step `dt <= 0.01` for unconditional
+ * stability across 44.1–192 kHz.
+ */
+export function lorenz(rateHz: Signal = 1): SignalBus<3> {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const rate = clamp(safeNum(rateHz, 1), 0, 1000);
+  const dt = clamp((rate * 0.75) / sr, 0, 0.01);
+
+  const state = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+    const x = prev[0] + 0.1;
+    const y = prev[1];
+    const z = prev[2];
+    const dx = 10 * (y - x);
+    const dy = x * (28 - z) - y;
+    const dz = x * y - (8 / 3) * z;
+    const nx = clamp(x + dt * dx, -40, 40);
+    const ny = clamp(y + dt * dy, -40, 40);
+    const nz = clamp(z + dt * dz, 0, 60);
+    return bus(nx - 0.1, ny, nz);
+  });
+
+  const x = state[0] + 0.1;
+  const y = state[1];
+  const z = state[2];
+  return bus(
+    clamp(x / 25, -1, 1),
+    clamp(y / 30, -1, 1),
+    clamp((z - 25) / 25, -1, 1),
+  );
+}
+
+/**
+ * Jittered master clock emitting `[trigger, phase]` (`SignalBus<2>`), where
+ * `trigger` is a 1-sample pulse (`0 | 1`) and `phase` is in `[0, 1)`.
+ *
+ * Uses exact IEEE-754 `f64` Park-Miller LCG arithmetic (`M = 2147483647`,
+ * `A = 48271`) stepped on cycle wrap for identical determinism across targets.
+ */
+export function clock(
+  rateHz: Signal,
+  jitter: Signal = 0,
+  seed: number = 101,
+): SignalBus<2> {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const baseInc = clamp(safeNum(rateHz, 1) / sr, 0, 0.49);
+  const jit = clamp(safeNum(jitter, 0), 0, 1);
+  const initSeed = Math.floor(clamp(safeNum(seed, 101), 1, 2147483646));
+
+  const state = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const phase = prev[0];
+    const mult = select(prev[1] > 0.001, prev[1], 1);
+    const rngCur = select(prev[3] < 0.5, initSeed, prev[3]);
+
+    const nextRaw = phase + baseInc * mult;
+    const wrapped = nextRaw >= 1;
+    const nextPhase = select(wrapped, nextRaw - Math.floor(nextRaw), nextRaw);
+    const trig = select(wrapped, 1, 0);
+
+    const rngStep = (rngCur * 48271) % 2147483647;
+    const u = rngStep / 2147483647;
+    const drawnMult = Math.pow(2, jit * (2 * u - 1) * 1.2);
+    const nextMult = select(wrapped, drawnMult, mult);
+    const nextRng = select(wrapped, rngStep, rngCur);
+
+    return bus(nextPhase, nextMult, trig, nextRng);
+  });
+
+  return bus(state[2], state[0]);
+}
+
+/**
+ * Probabilistic gate router returning `[outA, outB]` (`SignalBus<2>`).
+ *
+ * Rolls once per rising edge of `trigger` (`> 0.5`), routing the active gate
+ * to `outA` with probability `probability` (`[0, 1]`, default `0.5`) or to
+ * `outB` with probability `1 - probability`. A held gate rolls once and never
+ * flips mid-gate.
+ */
+export function bernoulliGate(
+  trigger: Signal,
+  probability: Signal = 0.5,
+  seed: number = 211,
+): SignalBus<2> {
+  const high = select(safeNum(trigger, 0) > 0.5, 1, 0);
+  const edge = risingEdge(high);
+  const p = clamp(safeNum(probability, 0.5), 0, 1);
+  const u = prngOnEdge(edge, seed);
+  const bit = feedback((prev: Signal): Signal =>
+    select(edge > 0.5, select(u < p, 1, 0), prev),
+  );
+  return bus(high * bit, high * (1 - bit));
+}
+
+/**
+ * Rising-edge-triggered shaped random value in `[0, 1]` using Mutable
+ * Instruments Marbles power-law `spread` and `bias` controls (both clamped to
+ * `[0, 1]`, neutral `0.5`).
+ */
+export function randomValue(
+  trigger: Signal,
+  spread: Signal = 0.5,
+  bias: Signal = 0.5,
+  seed: number = 313,
+): Signal {
+  const edge = risingEdge(trigger);
+  const u = prngOnEdge(edge, seed);
+  const sp = clamp(safeNum(spread, 0.5), 0, 1);
+  const bi = clamp(safeNum(bias, 0.5), 0, 1);
+  const x = clamp(u, 1e-6, 1 - 1e-6);
+  const d = 2 * x - 1;
+  const spreadExp = select(
+    sp < 0.5,
+    1 + (0.5 - sp) * 4.5,
+    Math.max(0.18, 1 - (sp - 0.5) * 1.65),
+  );
+  const spreadShaped = clamp(
+    0.5 + 0.5 * Math.sign(d) * Math.pow(Math.abs(d), spreadExp),
+    1e-6,
+    1 - 1e-6,
+  );
+  const biasExp = Math.pow(4.5, 1 - 2 * bi);
+  const shaped = clamp(Math.pow(spreadShaped, biasExp), 0, 1);
+  return feedback((prev: Signal): Signal => select(edge > 0.5, shaped, prev));
+}
+
+/**
+ * Turing-machine / Marbles looping random shift register returning a stepped
+ * value in `[0, 1)`.
+ *
+ * Advances once per rising edge of `trigger` (`> 0.5`).
+ * `length` is clamped to integer `[1, 16]`; `lock` in `[0, 1]` controls
+ * mutation vs replay (`0` = fresh value every tick, `0.5` = exact locked loop
+ * of period `length`, `1` = frozen loop played in random jump order).
+ */
+export function randomRegister(
+  trigger: Signal,
+  lock: Signal = 0.5,
+  length: Signal = 8,
+  seed: number = 1337,
+): Signal {
+  const edge = risingEdge(trigger);
+  const lk = clamp(safeNum(lock, 0.5), 0, 1);
+  const len = clamp(Math.floor(safeNum(length, 8)), 1, 16);
+  const uMut = prngOnEdge(edge, seed);
+  const uVal = prngOnEdge(edge, seed + 7919);
+  const uJump = prngOnEdge(edge, seed + 15485);
+
+  const pSqrt = 2 * lk - 1;
+  const p = pSqrt * pSqrt;
+
+  const init0 = initSlotVal(0, seed);
+  const init1 = initSlotVal(1, seed);
+  const init2 = initSlotVal(2, seed);
+  const init3 = initSlotVal(3, seed);
+  const init4 = initSlotVal(4, seed);
+  const init5 = initSlotVal(5, seed);
+  const init6 = initSlotVal(6, seed);
+  const init7 = initSlotVal(7, seed);
+  const init8 = initSlotVal(8, seed);
+  const init9 = initSlotVal(9, seed);
+  const init10 = initSlotVal(10, seed);
+  const init11 = initSlotVal(11, seed);
+  const init12 = initSlotVal(12, seed);
+  const init13 = initSlotVal(13, seed);
+  const init14 = initSlotVal(14, seed);
+  const init15 = initSlotVal(15, seed);
+
+  const state = feedback<20>((prev: SignalBus<20>): SignalBus<20> => {
+    const initialized = prev[16] > 0.5;
+    const c0 = select(initialized, prev[0], init0);
+    const c1 = select(initialized, prev[1], init1);
+    const c2 = select(initialized, prev[2], init2);
+    const c3 = select(initialized, prev[3], init3);
+    const c4 = select(initialized, prev[4], init4);
+    const c5 = select(initialized, prev[5], init5);
+    const c6 = select(initialized, prev[6], init6);
+    const c7 = select(initialized, prev[7], init7);
+    const c8 = select(initialized, prev[8], init8);
+    const c9 = select(initialized, prev[9], init9);
+    const c10 = select(initialized, prev[10], init10);
+    const c11 = select(initialized, prev[11], init11);
+    const c12 = select(initialized, prev[12], init12);
+    const c13 = select(initialized, prev[13], init13);
+    const c14 = select(initialized, prev[14], init14);
+    const c15 = select(initialized, prev[15], init15);
+
+    const wh = select(initialized, prev[17], 0);
+    const step = select(initialized, prev[18], 0);
+    const held = select(initialized, prev[19], 0);
+
+    const tick = edge > 0.5;
+    const mutate = uMut < p;
+    const doWrite = tick && mutate && lk <= 0.5;
+    const doJump = tick && mutate && lk > 0.5;
+
+    const n0 = select(doWrite && wh < 0.5, uVal, c0);
+    const n1 = select(doWrite && wh > 0.5 && wh < 1.5, uVal, c1);
+    const n2 = select(doWrite && wh > 1.5 && wh < 2.5, uVal, c2);
+    const n3 = select(doWrite && wh > 2.5 && wh < 3.5, uVal, c3);
+    const n4 = select(doWrite && wh > 3.5 && wh < 4.5, uVal, c4);
+    const n5 = select(doWrite && wh > 4.5 && wh < 5.5, uVal, c5);
+    const n6 = select(doWrite && wh > 5.5 && wh < 6.5, uVal, c6);
+    const n7 = select(doWrite && wh > 6.5 && wh < 7.5, uVal, c7);
+    const n8 = select(doWrite && wh > 7.5 && wh < 8.5, uVal, c8);
+    const n9 = select(doWrite && wh > 8.5 && wh < 9.5, uVal, c9);
+    const n10 = select(doWrite && wh > 9.5 && wh < 10.5, uVal, c10);
+    const n11 = select(doWrite && wh > 10.5 && wh < 11.5, uVal, c11);
+    const n12 = select(doWrite && wh > 11.5 && wh < 12.5, uVal, c12);
+    const n13 = select(doWrite && wh > 12.5 && wh < 13.5, uVal, c13);
+    const n14 = select(doWrite && wh > 13.5 && wh < 14.5, uVal, c14);
+    const n15 = select(doWrite && wh > 14.5, uVal, c15);
+
+    const nextWh = select(doWrite, (wh + 1) % 16, wh);
+    const advStep = select(step + 1 >= len, 0, step + 1);
+    const jumpStep = clamp(Math.floor(uJump * len), 0, len - 1);
+    const nextStep = select(
+      tick,
+      select(doWrite, len - 1, select(doJump, jumpStep, advStep)),
+      step,
+    );
+
+    const readIdx = (nextWh + 16 - len + nextStep) % 16;
+    const p01 = select(readIdx < 0.5, n0, n1);
+    const p23 = select(readIdx < 2.5, n2, n3);
+    const p45 = select(readIdx < 4.5, n4, n5);
+    const p67 = select(readIdx < 6.5, n6, n7);
+    const p89 = select(readIdx < 8.5, n8, n9);
+    const p1011 = select(readIdx < 10.5, n10, n11);
+    const p1213 = select(readIdx < 12.5, n12, n13);
+    const p1415 = select(readIdx < 14.5, n14, n15);
+
+    const q03 = select(readIdx < 1.5, p01, p23);
+    const q47 = select(readIdx < 5.5, p45, p67);
+    const q811 = select(readIdx < 9.5, p89, p1011);
+    const q1215 = select(readIdx < 13.5, p1213, p1415);
+
+    const r07 = select(readIdx < 3.5, q03, q47);
+    const r815 = select(readIdx < 11.5, q811, q1215);
+    const readVal = select(readIdx < 7.5, r07, r815);
+
+    const nextHeld = select(tick, readVal, held);
+    return bus(
+      n0,
+      n1,
+      n2,
+      n3,
+      n4,
+      n5,
+      n6,
+      n7,
+      n8,
+      n9,
+      n10,
+      n11,
+      n12,
+      n13,
+      n14,
+      n15,
+      1,
+      nextWh,
+      nextStep,
+      nextHeld,
+    );
+  });
+
+  return state[19];
+}
+
+/**
+ * Schmitt trigger comparator with hysteresis.
+ *
+ * Transitions high (`1`) when `x >= highThreshold` and resets low (`0`) when
+ * `x <= lowThreshold`. Defaults (`lowThreshold = 0.1`, `highThreshold = 1.0`) work
+ * cleanly for both normalized `[0, 1]` and Eurorack `[0, 10 V]` gates/triggers.
+ */
+export function schmittTrigger(
+  x: Signal,
+  lowThreshold: Signal = 0.1,
+  highThreshold: Signal = 1.0,
+): Signal {
+  const v = safeNum(x, 0);
+  const lo = safeNum(lowThreshold, 0.1);
+  const hi = Math.max(lo + 1e-6, safeNum(highThreshold, 1.0));
+  return feedback((prev: Signal): Signal =>
+    select(prev > 0.5, select(v <= lo, 0, 1), select(v >= hi, 1, 0)),
+  );
+}
+
+/**
+ * Rising-edge clock divider outputting a `1`-sample pulse (`1` or `0`) on every
+ * `divisor`-th rising edge of `clock` (`divisor` clamped to integer `[1, 64]`).
+ *
+ * A rising edge on `reset` resets the internal phase counter so the next clock
+ * edge fires immediately on beat 0.
+ */
+export function clockDivider(
+  clock: Signal,
+  divisor: Signal = 2,
+  reset: Signal = 0,
+): Signal {
+  const div = Math.floor(clamp(safeNum(divisor, 2), 1, 64) + 0.5);
+  const clkEdge = risingEdge(schmittTrigger(clock));
+  const rstEdge = risingEdge(schmittTrigger(reset));
+
+  const state = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const count = select(rstEdge > 0.5, 0, prev[0]);
+    const fire = select(clkEdge > 0.5, select(count < 0.5, 1, 0), 0);
+    const incremented = count + 1;
+    const wrapped = select(incremented >= div, 0, incremented);
+    const nextCount = select(clkEdge > 0.5, wrapped, count);
+    return bus(nextCount, fire);
+  });
+
+  return state[1];
+}

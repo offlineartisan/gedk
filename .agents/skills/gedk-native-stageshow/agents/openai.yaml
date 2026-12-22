@@ -1,0 +1,4 @@
+interface:
+  display_name: "gedk Native Stageshow"
+  short_description: "Direct and record a working gedk interface"
+  default_prompt: "Use $gedk-native-stageshow to record a native interaction with real inputs and inspect its frames."

@@ -1,0 +1,11 @@
+/target
+/.gedk-cache
+/.rsfx-cache
+/recordings/videos
+/recordings/work
+/recordings/cache
+/recordings/previews
+/recordings/exports
+**/target
+**/__pycache__
+*.DS_Store

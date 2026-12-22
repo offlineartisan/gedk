@@ -1,0 +1,1780 @@
+{
+  "cases": [
+    {
+      "id": "std-osc-polyblep-polyblamp-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { nextBlepSample, nextIntegratedBlepSample, thisBlepSample, thisIntegratedBlepSample } from \"gedk/std/osc\";\nfunction BlepProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<4> =>\n    bus(\n      thisBlepSample(input[0]),\n      nextBlepSample(input[0]),\n      thisIntegratedBlepSample(input[0]),\n      nextIntegratedBlepSample(input[0]),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<BlepProbe name=\"BlepProbe\" inputs={[\"T\"]} outputs={[\"TB\", \"NB\", \"TI\", \"NI\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          -0.5,
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          1.0,
+          1.5
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.0,
+          0.03125,
+          0.125,
+          0.28125,
+          0.5,
+          0.5
+        ],
+        [
+          -0.5,
+          -0.5,
+          -0.28125,
+          -0.125,
+          -0.03125,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.003662109375,
+          0.02734375,
+          0.085693359375,
+          0.1875,
+          0.1875
+        ],
+        [
+          0.1875,
+          0.1875,
+          0.085693359375,
+          0.02734375,
+          0.003662109375,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-osc-shape-osc-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { shapeOsc } from \"gedk/std/osc\";\nfunction ShapeExactProbe() {\n  useDsp((_input: SignalBus<1>): SignalBus<3> =>\n    bus(\n      shapeOsc(6000, 0.5, 0.0),\n      shapeOsc(6000, 0.5, 0.5),\n      shapeOsc(6000, 0.5, 1.0),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<ShapeExactProbe name=\"ShapeExactProbe\" inputs={[\"In\"]} outputs={[\"Tri\", \"Saw\", \"Sq\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          -1.0,
+          -0.5,
+          0.0,
+          0.5,
+          0.8125,
+          0.5,
+          0.0,
+          -0.5,
+          -0.8125,
+          -0.5,
+          0.0,
+          0.5
+        ],
+        [
+          -1.0,
+          -0.75,
+          -0.5,
+          -0.25,
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          0.0,
+          -0.75,
+          -0.5,
+          -0.25
+        ],
+        [
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          -1.0,
+          -1.0,
+          -1.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-osc-lfsr-noise-long-short-zero-guard-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { lfsrNoise } from \"gedk/std/osc\";\nfunction LfsrExactProbe() {\n  useDsp((_input: SignalBus<1>): SignalBus<3> =>\n    bus(\n      lfsrNoise(48000, 0, 21845),\n      lfsrNoise(48000, 1, 21845),\n      lfsrNoise(48000, 0, 0),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<LfsrExactProbe name=\"LfsrExactProbe\" inputs={[\"In\"]} outputs={[\"Long\", \"Short\", \"ZeroGuard\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          -1.0,
+          1.0,
+          -1.0,
+          1.0,
+          -1.0,
+          1.0,
+          -1.0,
+          1.0,
+          -1.0,
+          1.0,
+          -1.0,
+          1.0,
+          -1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          -1.0,
+          1.0,
+          -1.0,
+          1.0,
+          -1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0
+        ],
+        [
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          -1.0,
+          1.0,
+          -1.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-osc-stepped-noise-d9-sync-and-held-trigger-regression",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { steppedNoise } from \"gedk/std/osc\";\nfunction SteppedNoiseD9() {\n  useDsp((input: SignalBus<2>): SignalBus<2> =>\n    bus(\n      steppedNoise(0.01, input[0], 17389),\n      steppedNoise(0.01, input[1], 17389),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SteppedNoiseD9 name=\"SteppedNoiseD9\" inputs={[\"Pulse\", \"Held\"]} outputs={[\"FromPulse\", \"FromHeld\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {},
+      "inputs": [
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      ],
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "matchesChannel": {
+            "channel": 1,
+            "tolerance": 1e-09
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5
+        }
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-osc-pitched-midi69-108-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { hardSyncOsc, impulseOsc, shapeOsc } from \"gedk/std/osc\";\nfunction OscPitchMultiSr() {\n  useDsp((_input: SignalBus<1>): SignalBus<6> =>\n    bus(\n      shapeOsc(440.0, 0.35, 0.5),\n      shapeOsc(4186.01, 0.35, 0.5),\n      hardSyncOsc(440.0, 1100.0, 0.5, 0.6),\n      hardSyncOsc(4186.01, 6279.0, 0.5, 0.6),\n      impulseOsc(440.0),\n      impulseOsc(4186.01),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<OscPitchMultiSr name=\"OscPitchMultiSr\" inputs={[\"In\"]} outputs={[\"S69\", \"S108\", \"H69\", \"H108\", \"I69\", \"I108\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 25.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.3,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.3,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.1,
+            "max": 0.85
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 2.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-osc-synthesis-midi21-fundamental-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { additiveOsc, bus, createPlugin, fm4Operator, formantOsc, grainletOsc, hardSyncOsc, impulseOsc, phaseDistortionOsc, shapeOsc, useDsp, vosimOsc, waveTerrainOsc, wavetableOsc } from \"gedk/std\";\nfunction Midi21Probe() {\n  useDsp((_input: SignalBus<1>): SignalBus<11> =>\n    bus(\n      shapeOsc(27.5, 0.35, 0.5),\n      hardSyncOsc(27.5, 68.75, 0.5, 0.6),\n      impulseOsc(27.5),\n      additiveOsc(27.5, 0.25, 0.5, 0.5, 16),\n      wavetableOsc(27.5, 0.25, 0.4, 0.3),\n      waveTerrainOsc(27.5, 0.2, 0.6, 0.3),\n      formantOsc(27.5, 110.0, 0.0),\n      vosimOsc(27.5, 110.0, 165.0, 0.4),\n      grainletOsc(27.5, 110.0, 0.5, 0.25),\n      phaseDistortionOsc(27.5, 2.0, 0.5, 0.6),\n      fm4Operator(27.5, 0, 1, 0.8, 0),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<Midi21Probe name=\"Midi21Probe\" inputs={[\"In\"]} outputs={[\"Sh\", \"HS\", \"Im\", \"Ad\", \"Wt\", \"Tr\", \"Fm\", \"Vo\", \"Gr\", \"Pd\", \"Op\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "stimulus": {
+        "frames": 5000,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.3,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 128
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 128
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 128
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 128
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 128
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.6,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 256
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 128
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.6,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 256
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 128
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 128
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "startFrame": 128
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-osc-adversarial-all-finite",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, hardSyncOsc, impulseOsc, lfsrNoise, nextBlepSample, nextIntegratedBlepSample, shapeOsc, steppedNoise, thisBlepSample, thisIntegratedBlepSample, useDsp, useParam } from \"gedk/std\";\nfunction OscAdv() {\n  const a = useParam({ id: \"a\", name: \"A\", default: 440, min: 1, max: 20000, step: 1 });\n  const b = useParam({ id: \"b\", name: \"B\", default: 0.5, min: 0, max: 1, step: 0.01 });\n  useDsp((_input: SignalBus<1>, p: { a: Signal; b: Signal }): SignalBus<9> =>\n    bus(\n      thisBlepSample(p.b),\n      nextBlepSample(p.b),\n      thisIntegratedBlepSample(p.b),\n      nextIntegratedBlepSample(p.b),\n      shapeOsc(p.a, p.b, p.b),\n      hardSyncOsc(p.a, p.a, p.b, p.b),\n      impulseOsc(p.a, p.b),\n      steppedNoise(p.a, p.b, 17389),\n      lfsrNoise(p.a, p.b, 21845),\n    ),\n    { a, b },\n  );\n  return <Box width={100} height={80}><Knob param={a} /><Knob param={b} /></Box>;\n}\nexport default createPlugin(<OscAdv name=\"OscAdv\" inputs={[\"In\"]} outputs={[\"TB\", \"NB\", \"TI\", \"NI\", \"Sh\", \"HS\", \"Imp\", \"SN\", \"LF\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "a": "NaN",
+        "b": "Infinity"
+      },
+      "paramScript": [
+        {
+          "frame": 0,
+          "param": "a",
+          "value": "NaN"
+        },
+        {
+          "frame": 0,
+          "param": "b",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "a",
+          "value": "Infinity"
+        },
+        {
+          "frame": 16,
+          "param": "b",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "a",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 32,
+          "param": "b",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "a",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "b",
+          "value": -1000000000.0
+        }
+      ],
+      "stimulus": {
+        "frames": 64,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-additive-pd-fm4op-wavetable-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { additiveOsc, fm4Operator, phaseDistortionOsc, wavetableOsc } from \"gedk/std/synthesis\";\nfunction SynthExactA() {\n  useDsp((_input: SignalBus<1>): SignalBus<7> =>\n    bus(\n      additiveOsc(4000, 0.0, 0.5, 0.5, 1),\n      additiveOsc(4000, 0.5, 0.5, 0.0, 4),\n      additiveOsc(4000, 0.5, 0.5, 1.0, 4),\n      phaseDistortionOsc(6000, 1, 0, 0.5),\n      fm4Operator(6000, 0, 1, 0, 0),\n      fm4Operator(6000, 0, 1, 1.5, 0),\n      wavetableOsc(6000, 0, 0, 0, (idx: number): Signal => Math.sin((2 * Math.PI * (idx % 64)) / 64)),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SynthExactA name=\"SynthExactA\" inputs={[\"In\"]} outputs={[\"Add1\", \"AddOdd\", \"AddEven\", \"PdCos\", \"Fm0\", \"FmFb\", \"WtCustom\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.866025403784,
+          0.5,
+          0.0,
+          -0.5,
+          -0.866025403784,
+          -1.0,
+          -0.866025403784,
+          -0.5
+        ],
+        [
+          0.464031640326,
+          -0.196273622635,
+          0.0,
+          0.196273622635,
+          -0.464031640326,
+          -1.0,
+          -0.464031640326,
+          0.196273622635
+        ],
+        [
+          0.242777799895,
+          -0.5,
+          -0.485555599791,
+          -0.5,
+          0.242777799895,
+          1.0,
+          0.242777799895,
+          -0.5
+        ],
+        [
+          0.815493156849,
+          0.191341716183,
+          -0.544895106776,
+          -0.961939766256,
+          -0.815493156849,
+          -0.191341716183,
+          0.544895106776,
+          0.961939766256
+        ],
+        [
+          0.707106781187,
+          1.0,
+          0.707106781187,
+          0.0,
+          -0.707106781187,
+          -1.0,
+          -0.707106781187,
+          0.0
+        ],
+        [
+          0.707106781187,
+          0.862640154091,
+          -0.381956180407,
+          -0.352754283502,
+          -0.232225698844,
+          -0.905289758221,
+          -0.997706629719,
+          -0.989714517534
+        ],
+        [
+          0.628687735213,
+          0.958820995163,
+          0.735022209299,
+          0.081514902637,
+          -0.619647628305,
+          -0.95781843575,
+          -0.734911024178,
+          -0.081502572065
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-synthesis-formant-grainlet-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { formantOsc, grainletOsc } from \"gedk/std/synthesis\";\nfunction SynthExactB() {\n  useDsp((_input: SignalBus<1>): SignalBus<2> =>\n    bus(\n      formantOsc(5000, 9000, 0.25),\n      grainletOsc(4000, 8000, 0.5, 0.25),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SynthExactB name=\"SynthExactB\" inputs={[\"In\"]} outputs={[\"Fmt\", \"Grn\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.382683432365,
+          -0.707106781187,
+          -0.923879532511,
+          0.0,
+          0.923879532511,
+          0.707106781187,
+          -0.382683432365,
+          -1.0,
+          -0.327404791915
+        ],
+        [
+          0.0,
+          0.445910209084,
+          0.43314769103,
+          0.090519741617,
+          -0.199260160977,
+          -0.169567047862,
+          0.055304251788,
+          0.184732682889,
+          0.125567812408,
+          0.016572560593
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-synthesis-vosim-d7-dc-removal-regression",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { vosimOsc } from \"gedk/std/synthesis\";\nfunction VosimD7() {\n  useDsp((_input: SignalBus<1>): SignalBus<3> =>\n    bus(\n      vosimOsc(440, 1100, 1760, 0.0),\n      vosimOsc(440, 1100, 1760, 0.5),\n      vosimOsc(440, 1100, 1760, 1.0),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<VosimD7 name=\"VosimD7\" inputs={[\"In\"]} outputs={[\"S0\", \"S5\", \"S1\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 50.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.6,
+          "dcAbsMax": 0.03,
+          "rms": {
+            "min": 0.15,
+            "max": 0.9
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.6,
+          "dcAbsMax": 0.03,
+          "rms": {
+            "min": 0.15,
+            "max": 0.9
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.6,
+          "dcAbsMax": 0.03,
+          "rms": {
+            "min": 0.15,
+            "max": 0.9
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-pd-d8-ratio-multi-sr-regression",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, phaseDistortionOsc, useDsp } from \"gedk/std\";\nfunction PdD8() {\n  useDsp((_input: SignalBus<1>): SignalBus<3> =>\n    bus(\n      phaseDistortionOsc(440, 1.0, 0.6, 0.5),\n      phaseDistortionOsc(440, 2.0, 0.6, 0.75),\n      phaseDistortionOsc(440, 3.0, 0.6, 0.25),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<PdD8 name=\"PdD8\" inputs={[\"In\"]} outputs={[\"R1\", \"R2\", \"R3\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 30.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.55,
+            "max": 0.85
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.55,
+            "max": 0.85
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.55,
+            "max": 0.85
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-pitched-midi69-108-group1-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { additiveOsc, formantOsc, waveTerrainOsc, wavetableOsc } from \"gedk/std/synthesis\";\nfunction SynthPitch1() {\n  useDsp((_input: SignalBus<1>): SignalBus<8> =>\n    bus(\n      additiveOsc(440.0, 0.25, 0.5, 0.5, 16),\n      additiveOsc(4186.01, 0.25, 0.5, 0.5, 16),\n      wavetableOsc(440.0, 0.25, 0.4, 0.3),\n      wavetableOsc(4186.01, 0.25, 0.4, 0.3),\n      waveTerrainOsc(440.0, 0.2, 0.6, 0.3),\n      waveTerrainOsc(4186.01, 0.2, 0.6, 0.3),\n      formantOsc(440.0, 1320.0, 0.0),\n      formantOsc(4186.01, 6279.0, 0.0),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SynthPitch1 name=\"SynthPitch1\" inputs={[\"In\"]} outputs={[\"A69\", \"A108\", \"W69\", \"W108\", \"T69\", \"T108\", \"F69\", \"F108\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 25.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.6,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 5.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.6,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 5.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 2.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-pitched-midi69-108-group2-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, fm4Operator, grainletOsc, phaseDistortionOsc, useDsp, vosimOsc } from \"gedk/std\";\nfunction SynthPitch2() {\n  useDsp((_input: SignalBus<1>): SignalBus<8> =>\n    bus(\n      vosimOsc(440.0, 1320.0, 1760.0, 0.4),\n      vosimOsc(4186.01, 6279.0, 8372.0, 0.4),\n      grainletOsc(440.0, 1320.0, 0.5, 0.25),\n      grainletOsc(4186.01, 6279.0, 0.5, 0.25),\n      phaseDistortionOsc(440.0, 2.0, 0.5, 0.6),\n      phaseDistortionOsc(4186.01, 1.5, 0.5, 0.6),\n      fm4Operator(440.0, 0, 1, 0.8, 0),\n      fm4Operator(4186.01, 0, 1, 0.8, 0),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SynthPitch2 name=\"SynthPitch2\" inputs={[\"In\"]} outputs={[\"V69\", \"V108\", \"G69\", \"G108\", \"P69\", \"P108\", \"M69\", \"M108\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 25.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.6,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 5.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.6,
+          "dcAbsMax": 0.05,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 5.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 2.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-fm4voice-algorithms-0-to-3-midi",
+      "capability": "midi",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, monoVoice, useDsp } from \"gedk/std\";\nimport { fm4Voice } from \"gedk/std/synthesis\";\nfunction Fm4Alg03() {\n  useDsp((_input: SignalBus<1>): SignalBus<4> => {\n    const v = monoVoice();\n    return bus(\n      fm4Voice(v, { algorithm: 0, feedback: 0.6 })[0],\n      fm4Voice(v, { algorithm: 1, feedback: 0.6 })[0],\n      fm4Voice(v, { algorithm: 2, feedback: 0.6 })[0],\n      fm4Voice(v, { algorithm: 3, feedback: 0.6 })[0],\n    );\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<Fm4Alg03 name=\"Fm4Alg03\" inputs={[\"In\"]} outputs={[\"A0\", \"A1\", \"A2\", \"A3\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "midiIn": [
+        {
+          "offset": 0,
+          "bytes": [
+            144,
+            69,
+            127
+          ]
+        }
+      ],
+      "stimulus": {
+        "durationMs": 30.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.15,
+            "max": 0.7
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 15.0,
+            "skipMs": 6.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.15,
+            "max": 0.7
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 15.0,
+            "skipMs": 6.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.15,
+            "max": 0.7
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 15.0,
+            "skipMs": 6.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.15,
+            "max": 0.7
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 15.0,
+            "skipMs": 6.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-fm4voice-algorithms-4-to-7-and-identity",
+      "capability": "midi",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, fm4Voice, monoVoice, useDsp } from \"gedk/std\";\nfunction Fm4Alg47() {\n  useDsp((_input: SignalBus<1>): SignalBus<5> => {\n    const v = monoVoice();\n    const a4 = fm4Voice(v, { algorithm: 4, feedback: 0.6 })[0];\n    const a5 = fm4Voice(v, { algorithm: 5, feedback: 0.6 })[0];\n    const a6 = fm4Voice(v, { algorithm: 6, feedback: 0.6 })[0];\n    const a7 = fm4Voice(v, { algorithm: 7, feedback: 0.0, op1: { ratio: 1, level: 1, attackMs: 0.1, sustain: 1 }, op2: { ratio: 1, level: 1, attackMs: 0.1, sustain: 1 }, op3: { ratio: 1, level: 1, attackMs: 0.1, sustain: 1 }, op4: { ratio: 1, level: 1, attackMs: 0.1, sustain: 1 } })[0];\n    const a0Pure = fm4Voice(v, { algorithm: 0, feedback: 0.0, op1: { level: 0 }, op2: { level: 0 }, op3: { level: 0 }, op4: { ratio: 1, level: 1, attackMs: 0.1, sustain: 1 } })[0];\n    return bus(a4, a5, a6, a7, a0Pure);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<Fm4Alg47 name=\"Fm4Alg47\" inputs={[\"In\"]} outputs={[\"A4\", \"A5\", \"A6\", \"A7\", \"Pure\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "midiIn": [
+        {
+          "offset": 0,
+          "bytes": [
+            144,
+            69,
+            127
+          ]
+        }
+      ],
+      "stimulus": {
+        "durationMs": 30.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.15,
+            "max": 0.7
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 15.0,
+            "skipMs": 6.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.15,
+            "max": 0.7
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 15.0,
+            "skipMs": 6.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.15,
+            "max": 0.7
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 15.0,
+            "skipMs": 6.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.75,
+          "matchesChannel": {
+            "channel": 4,
+            "tolerance": 1e-06
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.75,
+          "rms": {
+            "min": 0.45,
+            "max": 0.55
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-fm4voice-poly-compatibility",
+      "capability": "midi",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, fm4Voice, poly, useDsp } from \"gedk/std\";\nfunction Fm4Poly() {\n  useDsp((_input: SignalBus<1>): SignalBus<2> =>\n    poly(4, (v) => fm4Voice(v, { algorithm: 4 })),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<Fm4Poly name=\"Fm4Poly\" inputs={[\"In\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "midiIn": [
+        {
+          "offset": 0,
+          "bytes": [
+            144,
+            69,
+            127
+          ]
+        }
+      ],
+      "stimulus": {
+        "durationMs": 30.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.05,
+            "max": 0.6
+          },
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 15.0,
+            "skipMs": 6.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "matchesChannel": {
+            "channel": 0,
+            "tolerance": 1e-09
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-adversarial-all-finite",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { additiveOsc, bus, createPlugin, fm4Operator, fm4Voice, formantOsc, grainletOsc, monoVoice, phaseDistortionOsc, useDsp, useParam, vosimOsc, waveTerrainOsc, wavetableOsc } from \"gedk/std\";\nfunction SynthAdv() {\n  const a = useParam({ id: \"a\", name: \"A\", default: 440, min: 1, max: 20000, step: 1 });\n  const b = useParam({ id: \"b\", name: \"B\", default: 0.5, min: 0, max: 1, step: 0.01 });\n  useDsp((_input: SignalBus<1>, p: { a: Signal; b: Signal }): SignalBus<9> => {\n    const v = monoVoice();\n    const fv = fm4Voice(v, {\n      algorithm: p.a,\n      feedback: p.b,\n      op1: { ratio: p.a, detuneHz: p.a, level: p.b, attackMs: p.b, decayMs: p.b, sustain: p.b, releaseMs: p.b },\n      op2: { ratio: p.b, level: p.a },\n      op3: { ratio: p.b, level: p.a },\n      op4: { ratio: p.b, level: p.a },\n      bendRange: p.a,\n      pitchOctaves: p.b,\n    });\n    return bus(\n      additiveOsc(p.a, p.b, p.b, p.b, 8),\n      wavetableOsc(p.a, p.b, p.b, p.b),\n      waveTerrainOsc(p.a, p.b, p.b, p.b),\n      formantOsc(p.a, p.a, p.b),\n      vosimOsc(p.a, p.a, p.a, p.b),\n      grainletOsc(p.a, p.a, p.b, p.b),\n      phaseDistortionOsc(p.a, p.a, p.b, p.b),\n      fm4Operator(p.a, p.a, p.b, p.b, p.b),\n      fv[0],\n    );\n  }, { a, b });\n  return <Box width={100} height={80}><Knob param={a} /><Knob param={b} /></Box>;\n}\nexport default createPlugin(<SynthAdv name=\"SynthAdv\" inputs={[\"In\"]} outputs={[\"Add\", \"Wt\", \"Ter\", \"Fmt\", \"Vos\", \"Grn\", \"Pd\", \"Op\", \"Fv\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "a": "NaN",
+        "b": "Infinity"
+      },
+      "paramScript": [
+        {
+          "frame": 0,
+          "param": "a",
+          "value": "NaN"
+        },
+        {
+          "frame": 0,
+          "param": "b",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "a",
+          "value": "Infinity"
+        },
+        {
+          "frame": 16,
+          "param": "b",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "a",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 32,
+          "param": "b",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "a",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "b",
+          "value": -1000000000.0
+        }
+      ],
+      "stimulus": {
+        "frames": 64,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-wavetable-trilinear-axes-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { wavetableOsc } from \"gedk/std/synthesis\";\nfunction wtAxisInit(idx: number): Signal {\n  const bank = Math.floor(idx / 1024);\n  const row = Math.floor(idx / 256) % 4;\n  const col = Math.floor(idx / 64) % 4;\n  const amp = 0.20 + 0.16 * bank + 0.10 * row + 0.04 * col;\n  return amp * Math.sin((2 * Math.PI * (idx % 64)) / 64);\n}\nfunction WtTrilinearExact() {\n  useDsp((_input: SignalBus<1>): SignalBus<6> =>\n    bus(\n      wavetableOsc(6000, 0.0, 0.0, 0.0, wtAxisInit),\n      wavetableOsc(6000, 1.0, 0.0, 0.0, wtAxisInit),\n      wavetableOsc(6000, 0.0, 1.0, 0.0, wtAxisInit),\n      wavetableOsc(6000, 0.0, 0.0, 1.0, wtAxisInit),\n      wavetableOsc(6000, 0.5, 0.5, 0.5, wtAxisInit),\n      wavetableOsc(6000, 1.0, 1.0, 1.0, wtAxisInit),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<WtTrilinearExact name=\"WtTrilinearExact\" inputs={[\"In\"]} outputs={[\"C000\", \"F1\", \"X1\", \"Y1\", \"Mid\", \"C111\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.125737547043,
+          0.191764199033,
+          0.14700444186,
+          0.016302980527,
+          -0.123929525661,
+          -0.19156368715,
+          -0.146982204836,
+          -0.016300514413
+        ],
+        [
+          0.226327584677,
+          0.345175558259,
+          0.264607995348,
+          0.029345364949,
+          -0.22307314619,
+          -0.34481463687,
+          -0.264567968704,
+          -0.029340925944
+        ],
+        [
+          0.201180075268,
+          0.306822718452,
+          0.235207106976,
+          0.026084768844,
+          -0.198287241058,
+          -0.30650189944,
+          -0.235171527737,
+          -0.026080823061
+        ],
+        [
+          0.314343867606,
+          0.479410497581,
+          0.367511104649,
+          0.040757451319,
+          -0.309823814152,
+          -0.478909217875,
+          -0.367455512089,
+          -0.040751286033
+        ],
+        [
+          0.308056990254,
+          0.46982228763,
+          0.360160882556,
+          0.039942302292,
+          -0.303627337869,
+          -0.469331033518,
+          -0.360106401847,
+          -0.039936260312
+        ],
+        [
+          0.490376433466,
+          0.747880376227,
+          0.573317323253,
+          0.063581624057,
+          -0.483325150078,
+          -0.747098379885,
+          -0.573230598859,
+          -0.063572006211
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-osc-synthesis-impulse-and-fm4op-held-trigger-regression",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { impulseOsc } from \"gedk/std/osc\";\nimport { fm4Operator } from \"gedk/std/synthesis\";\nfunction HeldTriggerSyncProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<6> => {\n    const impPulse = impulseOsc(10000, input[0]);\n    const impHeld = impulseOsc(10000, input[1]);\n    const impFree = impulseOsc(10000, 0);\n    const fmPulse = fm4Operator(6000, 0, 1, 0, input[0]);\n    const fmHeld = fm4Operator(6000, 0, 1, 0, input[1]);\n    const fmFree = fm4Operator(6000, 0, 1, 0, 0);\n    return bus(impPulse, impHeld, impPulse - impFree, fmPulse, fmHeld, fmPulse - fmFree);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<HeldTriggerSyncProbe name=\"HeldTriggerSyncProbe\" inputs={[\"Pulse\", \"Held\"]} outputs={[\"ImpPulse\", \"ImpHeld\", \"ImpDiff\", \"FmPulse\", \"FmHeld\", \"FmDiff\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {},
+      "inputs": [
+        [
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ]
+      ],
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "matchesChannel": {
+            "channel": 1,
+            "tolerance": 1e-12
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.01,
+            "max": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "matchesChannel": {
+            "channel": 4,
+            "tolerance": 1e-12
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.1,
+            "max": 2.0
+          }
+        }
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-osc-lfsr-noise-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { lfsrNoise } from \"gedk/std/osc\";\nfunction LfsrMultiSr() {\n  useDsp((_input: SignalBus<1>): SignalBus<3> =>\n    bus(\n      lfsrNoise(20000, 0, 21845),\n      lfsrNoise(20000, 1, 21845),\n      lfsrNoise(20000, 0, 0),\n    ),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<LfsrMultiSr name=\"LfsrMultiSr\" inputs={[\"In\"]} outputs={[\"Long\", \"Short\", \"ZeroGuard\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 50.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.999,
+            "max": 1.001
+          },
+          "dcAbsMax": 0.25
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.999,
+            "max": 1.001
+          },
+          "dcAbsMax": 0.08
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.999,
+            "max": 1.001
+          },
+          "dcAbsMax": 0.25
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-fm4voice-midi21-fundamental-multi-sr",
+      "capability": "midi",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, monoVoice, useDsp } from \"gedk/std\";\nimport { fm4Voice } from \"gedk/std/synthesis\";\nfunction Fm4Midi21() {\n  useDsp((_input: SignalBus<1>): SignalBus<2> => {\n    const v = monoVoice();\n    return fm4Voice(v, { algorithm: 4, feedback: 0.4 });\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<Fm4Midi21 name=\"Fm4Midi21\" inputs={[\"In\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "midiIn": [
+        {
+          "offset": 0,
+          "bytes": [
+            144,
+            21,
+            127
+          ]
+        }
+      ],
+      "stimulus": {
+        "durationMs": 160.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.1,
+            "max": 0.7
+          },
+          "fundamentalHz": {
+            "targetHz": 27.5,
+            "centsTolerance": 15.0,
+            "skipMs": 10.0
+          }
+        },
+        {
+          "allFinite": true,
+          "matchesChannel": {
+            "channel": 0,
+            "tolerance": 1e-09
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-synthesis-fm4voice-midi108-fundamental-multi-sr",
+      "capability": "midi",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, monoVoice, useDsp } from \"gedk/std\";\nimport { fm4Voice } from \"gedk/std/synthesis\";\nfunction Fm4Midi108() {\n  useDsp((_input: SignalBus<1>): SignalBus<2> => {\n    const v = monoVoice();\n    return fm4Voice(v, { algorithm: 4, feedback: 0.4 });\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<Fm4Midi108 name=\"Fm4Midi108\" inputs={[\"In\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "midiIn": [
+        {
+          "offset": 0,
+          "bytes": [
+            144,
+            108,
+            127
+          ]
+        }
+      ],
+      "stimulus": {
+        "durationMs": 30.0,
+        "channels": [
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.9,
+          "rms": {
+            "min": 0.1,
+            "max": 0.7
+          },
+          "fundamentalHz": {
+            "targetHz": 4186.01,
+            "centsTolerance": 20.0,
+            "skipMs": 6.0
+          }
+        },
+        {
+          "allFinite": true,
+          "matchesChannel": {
+            "channel": 0,
+            "tolerance": 1e-09
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    }
+  ]
+}

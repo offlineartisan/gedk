@@ -1,0 +1,1179 @@
+{
+  "intrinsics": [
+    {
+      "name": "rgb",
+      "params": [
+        "r: number",
+        "g: number",
+        "b: number"
+      ],
+      "returns": "Color",
+      "detail": "Builds an opaque UI color from 0..1 channels."
+    },
+    {
+      "name": "rgba",
+      "params": [
+        "r: number",
+        "g: number",
+        "b: number",
+        "a: number"
+      ],
+      "returns": "Color",
+      "detail": "Builds a UI color with alpha from 0..1 channels."
+    },
+    {
+      "name": "useState",
+      "params": [
+        "initial: number | boolean | string"
+      ],
+      "returns": "[T, (next: T | ((prev: T) => T)) => void]",
+      "detail": "Allocates persistent UI state for a component."
+    },
+    {
+      "name": "useRef",
+      "params": [
+        "initial: number | boolean"
+      ],
+      "returns": "{ current: T }",
+      "detail": "Allocates a mutable UI cell for a component."
+    },
+    {
+      "name": "useMemo",
+      "params": [
+        "factory: () => T",
+        "deps?: readonly (number | boolean | string)[]"
+      ],
+      "returns": "T",
+      "detail": "Evaluates a derived UI value inline."
+    },
+    {
+      "name": "repeat",
+      "params": [
+        "count: number",
+        "render: (index: number) => JSX.Child"
+      ],
+      "returns": "JSX.Element",
+      "detail": "Renders a compile-time bounded list of JSX elements."
+    },
+    {
+      "name": "range",
+      "params": [
+        "count: number"
+      ],
+      "returns": "readonly number[]",
+      "detail": "Produces a compile-time bounded index sequence for JSX map."
+    },
+    {
+      "name": "useParam",
+      "params": [
+        "info: RangeParamInfo | ChoiceParamInfo"
+      ],
+      "returns": "Param",
+      "detail": "Declares a host-automatable parameter inside a declarative component."
+    },
+    {
+      "name": "ringBuffer",
+      "params": [
+        "signal: Signal",
+        "length: number"
+      ],
+      "returns": "SignalBuffer",
+      "detail": "Publishes a signal as a chronological ring buffer from a functional DSP processor."
+    },
+    {
+      "name": "indexedBuffer",
+      "params": [
+        "length: number",
+        "index: Signal",
+        "value: Signal"
+      ],
+      "returns": "SignalBuffer",
+      "detail": "Publishes an indexed buffer from a functional DSP processor."
+    },
+    {
+      "name": "midiGate",
+      "params": [],
+      "returns": "Signal",
+      "detail": "Sample-accurate monophonic MIDI gate signal (1 while any note is held, 0 otherwise)."
+    },
+    {
+      "name": "midiNote",
+      "params": [],
+      "returns": "Signal",
+      "detail": "Sample-accurate monophonic active MIDI note number (0..127, last-note priority)."
+    },
+    {
+      "name": "midiFreq",
+      "params": [],
+      "returns": "Signal",
+      "detail": "Sample-accurate monophonic active frequency in Hz (440 * 2^((note - 69) / 12))."
+    },
+    {
+      "name": "midiVelocity",
+      "params": [],
+      "returns": "Signal",
+      "detail": "Sample-accurate monophonic MIDI velocity normalized to [0, 1]."
+    },
+    {
+      "name": "midiTrigger",
+      "params": [],
+      "returns": "Signal",
+      "detail": "Sample-accurate single-sample impulse (1 on Note-On frame, 0 otherwise)."
+    },
+    {
+      "name": "midiBend",
+      "params": [],
+      "returns": "Signal",
+      "detail": "Sample-accurate global MIDI pitch bend normalized to [-1, 1]."
+    },
+    {
+      "name": "midiAftertouch",
+      "params": [],
+      "returns": "Signal",
+      "detail": "Sample-accurate global MIDI channel pressure (aftertouch) normalized to [0, 1]."
+    },
+    {
+      "name": "midiModWheel",
+      "params": [],
+      "returns": "Signal",
+      "detail": "Sample-accurate MIDI CC 1 (modulation wheel) normalized to [0, 1]."
+    },
+    {
+      "name": "midiCc",
+      "params": [
+        "cc: number"
+      ],
+      "returns": "Signal",
+      "detail": "Sample-accurate MIDI Control Change value (compile-time integer 0..=127) normalized to [0, 1]."
+    },
+    {
+      "name": "midiVoiceGate",
+      "params": [
+        "voice: number",
+        "voices: number"
+      ],
+      "returns": "Signal",
+      "detail": "Sample-accurate polyphonic voice gate (0 or 1) for voice in 0..voices (1..=16)."
+    },
+    {
+      "name": "midiVoiceNote",
+      "params": [
+        "voice: number",
+        "voices: number"
+      ],
+      "returns": "Signal",
+      "detail": "Sample-accurate polyphonic voice MIDI note number (0..127) for voice in 0..voices."
+    },
+    {
+      "name": "midiVoiceFreq",
+      "params": [
+        "voice: number",
+        "voices: number"
+      ],
+      "returns": "Signal",
+      "detail": "Sample-accurate polyphonic voice frequency in Hz for voice in 0..voices."
+    },
+    {
+      "name": "midiVoiceVelocity",
+      "params": [
+        "voice: number",
+        "voices: number"
+      ],
+      "returns": "Signal",
+      "detail": "Sample-accurate polyphonic voice velocity in [0, 1] for voice in 0..voices."
+    },
+    {
+      "name": "midiVoiceTrigger",
+      "params": [
+        "voice: number",
+        "voices: number"
+      ],
+      "returns": "Signal",
+      "detail": "Sample-accurate polyphonic voice single-sample Note-On trigger (0 or 1) for voice in 0..voices."
+    }
+  ],
+  "globalTables": [
+    {
+      "name": "Math",
+      "signature": "const Math: { PI, E, sin, cos, ... }",
+      "detail": "Supported JavaScript `Math` constants and functions."
+    }
+  ],
+  "stdIntrinsicExports": [
+    {
+      "name": "createPlugin",
+      "kind": "function",
+      "signature": "createPlugin(root: JSX.Element, options?: CreatePluginOptions): PluginEntry",
+      "detail": "Declares a plug-in entry point. Must be the module's default export and receive a user-defined component element."
+    },
+    {
+      "name": "Namespace",
+      "kind": "component",
+      "signature": "Namespace(props: NamespaceProps): JSX.Element",
+      "detail": "Scopes all nested useParam and persisted state IDs under a dotted segment prefix."
+    },
+    {
+      "name": "host",
+      "kind": "const",
+      "signature": "host: HostContext",
+      "detail": "Read-only DSP host/transport context (sampleRate, blockSize, tempo, playState, playPosition, beatPosition, timeSigNum, timeSigDenom)."
+    },
+    {
+      "name": "useParam",
+      "kind": "function",
+      "signature": "useParam(info: RangeParamInfo | ChoiceParamInfo): Slider",
+      "detail": "Declares a host-automatable plug-in parameter with a stable string ID."
+    },
+    {
+      "name": "useState",
+      "kind": "function",
+      "signature": "useState<T>(initial: T): [T, (next: T) => void]",
+      "detail": "Declares local panel UI state."
+    },
+    {
+      "name": "useRef",
+      "kind": "function",
+      "signature": "useRef<T>(initial: T): { current: T }",
+      "detail": "Declares a mutable panel UI ref."
+    },
+    {
+      "name": "useMemo",
+      "kind": "function",
+      "signature": "useMemo<T>(factory: () => T, deps?: readonly unknown[]): T",
+      "detail": "Memoizes a derived UI value."
+    },
+    {
+      "name": "useDsp",
+      "kind": "function",
+      "signature": "useDsp(processFn, params?): SignalRefs",
+      "detail": "Binds the plug-in's pure functional DSP processor and returns typed SignalRef handles for its published signals."
+    },
+    {
+      "name": "useMidi",
+      "kind": "function",
+      "signature": "useMidi(processFn, params?): void",
+      "detail": "Binds at most one pure, stateless, allocation-free MIDI-to-MIDI processor per plug-in."
+    },
+    {
+      "name": "useSignal",
+      "kind": "function",
+      "signature": "useSignal(ref: SignalRef<T>, opts?): number | SubscribedBuffer",
+      "detail": "Subscribes to a telemetry signal published by useDsp anywhere in the UI tree."
+    },
+    {
+      "name": "useScope",
+      "kind": "function",
+      "signature": "useScope(id?: string, parent?: ScopeHandle): ScopeHandle",
+      "detail": "Creates a composable parameter/state namespace scope handle."
+    },
+    {
+      "name": "useHostState",
+      "kind": "function",
+      "signature": "useHostState(key: string, defaultValue: number | string): number | string",
+      "detail": "Reads a host-provided panel state value with a fallback default."
+    },
+    {
+      "name": "usePersistedState",
+      "kind": "function",
+      "signature": "usePersistedState<T>(id: string, initial: T): [T, (next: T) => void]",
+      "detail": "Declares persisted non-automatable plug-in state."
+    },
+    {
+      "name": "bus",
+      "kind": "function",
+      "signature": "bus<T extends readonly Signal[]>(...channels: T): SignalBus<T[\"length\"]>",
+      "detail": "Constructs a fixed-width SignalBus from individual signals."
+    },
+    {
+      "name": "z1",
+      "kind": "function",
+      "signature": "z1(x: Signal, initial?: number): Signal",
+      "detail": "One-sample unit delay."
+    },
+    {
+      "name": "delay",
+      "kind": "function",
+      "signature": "delay(x: Signal, delaySamples: Signal, maxSamples: number): Signal",
+      "detail": "Sample-indexed delay line with linear interpolation."
+    },
+    {
+      "name": "feedback",
+      "kind": "function",
+      "signature": "feedback<T>(init, step): T",
+      "detail": "Explicit single-sample feedback loop."
+    },
+    {
+      "name": "rdtable",
+      "kind": "function",
+      "signature": "rdtable(size: number, init: (index: number) => number, index: Signal): Signal",
+      "detail": "Read-only lookup table initialized once at sample rate."
+    },
+    {
+      "name": "select",
+      "kind": "function",
+      "signature": "select(cond: Signal, a: Signal, b: Signal): Signal",
+      "detail": "Branchless conditional signal selector."
+    },
+    {
+      "name": "ringBuffer",
+      "kind": "function",
+      "signature": "ringBuffer(input: Signal, length: number, downsample?: number): RingBufferSignal",
+      "detail": "Publishes a rolling waveform/scope ring buffer signal."
+    },
+    {
+      "name": "indexedBuffer",
+      "kind": "function",
+      "signature": "indexedBuffer(length: number, index: Signal, value: Signal): IndexedBufferSignal",
+      "detail": "Publishes a sample-indexed display buffer signal."
+    }
+  ],
+  "extraStdExports": [
+    {
+      "name": "fftMagnitude",
+      "kind": "function",
+      "signature": "function fftMagnitude(signal: Signal, opts: FftMagnitudeOptions): SignalBuffer",
+      "detail": "Computes a deterministic STFT magnitude spectrum published as a SignalBuffer."
+    },
+    {
+      "name": "useAudioAsset",
+      "kind": "function",
+      "signature": "function useAudioAsset(path: string, opts?: AudioAssetOptions): AudioAsset",
+      "detail": "Loads and validates a WAV or AIFF audio asset at compile time."
+    },
+    {
+      "name": "audioTable",
+      "kind": "function",
+      "signature": "function audioTable(asset: AudioAsset, frame: Signal, channel?: Signal): Signal",
+      "detail": "Reads a sample from a compile-time AudioAsset at `frame` and optional `channel`."
+    },
+    {
+      "name": "useMidi",
+      "kind": "function",
+      "signature": "function useMidi(process: (events: MidiEvents, params?: P) => MidiResult, params?: P): void",
+      "detail": "Binds a length-aware, allocation-free MIDI-to-MIDI processor to the plug-in."
+    },
+    {
+      "name": "PluginProps",
+      "kind": "class",
+      "signature": "type PluginProps",
+      "detail": "Descriptor props accepted by a `createPlugin` root component (`name`, `inputs`, `outputs`, `buses`, `description`, `version`, `author`, `tags`, `plugin`)."
+    },
+    {
+      "name": "CreatePluginOptions",
+      "kind": "class",
+      "signature": "interface CreatePluginOptions",
+      "detail": "Presentation-only options for `createPlugin(root, options)` (`refreshHz`, `fontFeatures`)."
+    },
+    {
+      "name": "HostContext",
+      "kind": "class",
+      "signature": "interface HostContext",
+      "detail": "Read-only audio and transport context exposed as `host` inside functional DSP processors."
+    },
+    {
+      "name": "HostReport",
+      "kind": "class",
+      "signature": "interface HostReport",
+      "detail": "Declarative DSP-to-host reporting metadata returned under `return { output, signals?, report? }` (`latencySamples`, `tailSamples`, `gainReductionDb`)."
+    },
+    {
+      "name": "ScopeHandle",
+      "kind": "class",
+      "signature": "interface ScopeHandle",
+      "detail": "Composable parameter and persisted-state namespace handle returned by `useScope(...)`."
+    },
+    {
+      "name": "SignalRef",
+      "kind": "class",
+      "signature": "interface SignalRef<T extends Signal | SignalBuffer = Signal>",
+      "detail": "Compile-time typed handle to a signal published by `useDsp(...)`, subscribed with `useSignal(...)`."
+    },
+    {
+      "name": "AudioAsset",
+      "kind": "class",
+      "signature": "interface AudioAsset",
+      "detail": "Compile-time validated WAV or AIFF audio asset declared via `useAudioAsset(...)`."
+    },
+    {
+      "name": "AudioAssetOptions",
+      "kind": "class",
+      "signature": "interface AudioAssetOptions",
+      "detail": "Compile-time audio asset validation options (`maxFrames`, `truncate`)."
+    },
+    {
+      "name": "FftMagnitudeOptions",
+      "kind": "class",
+      "signature": "interface FftMagnitudeOptions",
+      "detail": "Configuration options for `fftMagnitude(signal, opts)` (`size`, `hop`, `window`, `smoothing`, `db`, `floor`)."
+    },
+    {
+      "name": "FftWindow",
+      "kind": "class",
+      "signature": "type FftWindow = \"hann\" | \"hamming\" | \"blackman\" | \"rect\"",
+      "detail": "Supported periodic analysis windows for `fftMagnitude`."
+    },
+    {
+      "name": "RangeParamInfo",
+      "kind": "class",
+      "signature": "interface RangeParamInfo",
+      "detail": "Continuous or stepped parameter descriptor for `useParam(...)`."
+    },
+    {
+      "name": "ChoiceParamInfo",
+      "kind": "class",
+      "signature": "interface ChoiceParamInfo",
+      "detail": "Enumerated choice parameter descriptor for `useParam(...)`."
+    },
+    {
+      "name": "NamespaceProps",
+      "kind": "class",
+      "signature": "interface NamespaceProps",
+      "detail": "Props for `<Namespace id=\"...\">`."
+    },
+    {
+      "name": "PluginBuses",
+      "kind": "class",
+      "signature": "interface PluginBuses",
+      "detail": "Multi-bus audio layout (`main`, `auxInputs`, `auxOutputs`) for `PluginProps.buses`."
+    },
+    {
+      "name": "PluginIdentityProps",
+      "kind": "class",
+      "signature": "interface PluginIdentityProps",
+      "detail": "Native plug-in identity overrides (`id`, `vst3Fuid`, `vendor`) for `PluginProps.plugin`."
+    }
+  ],
+  "globalDeclDocs": [
+    {
+      "name": "DrawContext",
+      "kind": "class",
+      "signature": "interface DrawContext",
+      "detail": "Stateless vector drawing context in local `(0..ctx.width, 0..ctx.height)` logical pixels passed to `<Canvas onDraw={(ctx) => ...}>`."
+    },
+    {
+      "name": "GedkDrawContext",
+      "kind": "class",
+      "signature": "interface GedkDrawContext",
+      "detail": "Stateless vector drawing context in local `(0..ctx.width, 0..ctx.height)` logical pixels passed to `<Canvas onDraw={(ctx) => ...}>`."
+    },
+    {
+      "name": "Signal",
+      "kind": "class",
+      "signature": "type Signal = number",
+      "detail": "Pure scalar audio or control signal in a functional DSP processor."
+    },
+    {
+      "name": "SignalBus",
+      "kind": "class",
+      "signature": "type SignalBus<N extends number>",
+      "detail": "Compile-time fixed-width bundle of `N` audio signals (`map`, `pipe`, `split`, `merge`, `sum`, `concat`, `zip`, `z1`, `delay`, `feedback`, `select`)."
+    },
+    {
+      "name": "SignalBuffer",
+      "kind": "class",
+      "signature": "interface SignalBuffer",
+      "detail": "Buffered telemetry signal published by `ringBuffer`, `indexedBuffer`, or `fftMagnitude`."
+    },
+    {
+      "name": "SubscribedBuffer",
+      "kind": "class",
+      "signature": "interface SubscribedBuffer",
+      "detail": "Read-only, bounds-checked display buffer returned by `useSignal(ref)` for buffered DSP signals."
+    },
+    {
+      "name": "Param",
+      "kind": "class",
+      "signature": "interface Param",
+      "detail": "Host-automatable plug-in parameter handle declared via `useParam(...)`."
+    }
+  ],
+  "callSignatures": [
+    {
+      "name": "createPlugin",
+      "params": [
+        "root: JSX.Element",
+        "options?: CreatePluginOptions"
+      ],
+      "returns": "PluginEntry",
+      "detail": "Declares a plug-in entry point. Must be the module's default export and wrap a user component."
+    },
+    {
+      "name": "useParam",
+      "params": [
+        "info: RangeParamInfo | ChoiceParamInfo"
+      ],
+      "returns": "Param",
+      "detail": "Declares a host-automatable plug-in parameter with a stable string ID."
+    },
+    {
+      "name": "useDsp",
+      "params": [
+        "process: (input: SignalBus<N>, params?: P) => ValidDspReturn",
+        "params?: DspParamBindings<P>"
+      ],
+      "returns": "SignalRefMap",
+      "detail": "Binds the plug-in's pure functional DSP processor and returns typed SignalRef handles for published signals."
+    },
+    {
+      "name": "useMidi",
+      "params": [
+        "process: (events: MidiEvents, params?: P) => MidiResult",
+        "params?: P"
+      ],
+      "returns": "void",
+      "detail": "Binds a length-aware, allocation-free MIDI-to-MIDI processor to the plug-in."
+    },
+    {
+      "name": "useSignal",
+      "params": [
+        "ref: SignalRef<T>",
+        "options?: SubscribeMeterOptions | SubscribeBufferOptions"
+      ],
+      "returns": "number | SubscribedBuffer",
+      "detail": "Subscribes a UI component to a SignalRef published by `useDsp(...)`."
+    },
+    {
+      "name": "useScope",
+      "params": [
+        "id?: string",
+        "parent?: ScopeHandle"
+      ],
+      "returns": "ScopeHandle",
+      "detail": "Creates a composable parameter and persisted-state namespace scope handle."
+    },
+    {
+      "name": "usePersistedState",
+      "params": [
+        "key: string",
+        "initial: T"
+      ],
+      "returns": "[T, (next: T | ((prev: T) => T)) => void]",
+      "detail": "Declares panel-owned versioned persisted state (number, boolean, string, or number[])."
+    },
+    {
+      "name": "useAudioAsset",
+      "params": [
+        "path: string",
+        "opts?: AudioAssetOptions"
+      ],
+      "returns": "AudioAsset",
+      "detail": "Loads and validates a WAV or AIFF audio asset at compile time."
+    },
+    {
+      "name": "audioTable",
+      "params": [
+        "asset: AudioAsset",
+        "frame: Signal",
+        "channel?: Signal"
+      ],
+      "returns": "Signal",
+      "detail": "Reads a sample from a compile-time AudioAsset at `frame` and optional `channel`."
+    },
+    {
+      "name": "fftMagnitude",
+      "params": [
+        "signal: Signal",
+        "opts: FftMagnitudeOptions"
+      ],
+      "returns": "SignalBuffer",
+      "detail": "Computes a deterministic STFT magnitude spectrum published as a SignalBuffer."
+    },
+    {
+      "name": "useHostState",
+      "params": [
+        "key: string",
+        "defaultValue: number | string"
+      ],
+      "returns": "number | string",
+      "detail": "Reads a host-provided panel state value with a fallback default."
+    }
+  ],
+  "members": {
+    "host": [
+      {
+        "name": "sampleRate",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Active audio sample rate in Hz (`Init` rate)."
+      },
+      {
+        "name": "blockSize",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Current host audio block size in samples (`Block` rate)."
+      },
+      {
+        "name": "tempo",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Host tempo in BPM (`Block` rate, default 120)."
+      },
+      {
+        "name": "playState",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Transport state (`Block` rate): `0` stopped, `1` playing, `2` paused, `5` recording."
+      },
+      {
+        "name": "playPosition",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Playhead position in seconds (`Block` rate)."
+      },
+      {
+        "name": "beatPosition",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Playhead position in quarter-note beats (`Block` rate)."
+      },
+      {
+        "name": "timeSigNum",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Time signature numerator (`Block` rate, default 4)."
+      },
+      {
+        "name": "timeSigDenom",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Time signature denominator (`Block` rate, default 4)."
+      }
+    ],
+    "drawContext": [
+      {
+        "name": "width",
+        "kind": "property",
+        "params": [],
+        "returns": "number",
+        "detail": "Canvas width in logical pixels."
+      },
+      {
+        "name": "height",
+        "kind": "property",
+        "params": [],
+        "returns": "number",
+        "detail": "Canvas height in logical pixels."
+      },
+      {
+        "name": "fillRect",
+        "kind": "method",
+        "params": [
+          "x: number",
+          "y: number",
+          "w: number",
+          "h: number",
+          "color: Color"
+        ],
+        "returns": "void",
+        "detail": "Fills an axis-aligned rectangle in local canvas coordinates."
+      },
+      {
+        "name": "strokeRect",
+        "kind": "method",
+        "params": [
+          "x: number",
+          "y: number",
+          "w: number",
+          "h: number",
+          "color: Color",
+          "opts?: StrokeOptions"
+        ],
+        "returns": "void",
+        "detail": "Strokes an axis-aligned rectangle outline."
+      },
+      {
+        "name": "fillRoundRect",
+        "kind": "method",
+        "params": [
+          "x: number",
+          "y: number",
+          "w: number",
+          "h: number",
+          "radius: number",
+          "color: Color"
+        ],
+        "returns": "void",
+        "detail": "Fills a rounded rectangle."
+      },
+      {
+        "name": "strokeRoundRect",
+        "kind": "method",
+        "params": [
+          "x: number",
+          "y: number",
+          "w: number",
+          "h: number",
+          "radius: number",
+          "color: Color",
+          "opts?: StrokeOptions"
+        ],
+        "returns": "void",
+        "detail": "Strokes a rounded rectangle outline."
+      },
+      {
+        "name": "line",
+        "kind": "method",
+        "params": [
+          "x1: number",
+          "y1: number",
+          "x2: number",
+          "y2: number",
+          "color: Color",
+          "opts?: StrokeOptions"
+        ],
+        "returns": "void",
+        "detail": "Draws a line segment between `(x1, y1)` and `(x2, y2)`."
+      },
+      {
+        "name": "polyline",
+        "kind": "method",
+        "params": [
+          "pointsOrCount: readonly Point2D[] | number",
+          "colorOrPointAt: Color | ((index: number) => Point2D)",
+          "colorOrOpts?: Color | PolylineOptions",
+          "opts?: PolylineOptions"
+        ],
+        "returns": "void",
+        "detail": "Draws a batched polyline from a static point array or zero-alloc indexed generator."
+      },
+      {
+        "name": "circle",
+        "kind": "method",
+        "params": [
+          "cx: number",
+          "cy: number",
+          "r: number",
+          "color: Color",
+          "opts?: ShapeOptions"
+        ],
+        "returns": "void",
+        "detail": "Draws a filled (default) or stroked circle."
+      },
+      {
+        "name": "arc",
+        "kind": "method",
+        "params": [
+          "cx: number",
+          "cy: number",
+          "r: number",
+          "startRad: number",
+          "endRad: number",
+          "color: Color",
+          "opts?: StrokeOptions"
+        ],
+        "returns": "void",
+        "detail": "Draws a circular arc in standard math radians (`0` = 3 o'clock, increasing clockwise)."
+      },
+      {
+        "name": "polygon",
+        "kind": "method",
+        "params": [
+          "pointsOrCount: readonly Point2D[] | number",
+          "colorOrPointAt: Color | ((index: number) => Point2D)",
+          "colorOrOpts?: Color | ShapeOptions",
+          "opts?: ShapeOptions"
+        ],
+        "returns": "void",
+        "detail": "Draws a filled (default) or stroked closed polygon."
+      },
+      {
+        "name": "text",
+        "kind": "method",
+        "params": [
+          "value: string",
+          "x: number",
+          "y: number",
+          "color: Color",
+          "opts?: DrawTextOptions"
+        ],
+        "returns": "void",
+        "detail": "Draws aligned text in local canvas coordinates."
+      },
+      {
+        "name": "clip",
+        "kind": "method",
+        "params": [
+          "x: number",
+          "y: number",
+          "w: number",
+          "h: number",
+          "draw: () => void"
+        ],
+        "returns": "void",
+        "detail": "Intersects the active clip rectangle with `(x, y, w, h)` for the duration of `draw` (max depth 4)."
+      }
+    ],
+    "scopeHandle": [
+      {
+        "name": "id",
+        "kind": "property",
+        "params": [],
+        "returns": "string",
+        "detail": "Fully resolved dot-joined namespace prefix (`\"\"` at root)."
+      },
+      {
+        "name": "useParam",
+        "kind": "method",
+        "params": [
+          "info: RangeParamInfo | ChoiceParamInfo"
+        ],
+        "returns": "Param",
+        "detail": "Declares a host-automatable parameter scoped under this namespace handle."
+      },
+      {
+        "name": "usePersistedState",
+        "kind": "method",
+        "params": [
+          "key: string",
+          "initial: T"
+        ],
+        "returns": "[T, (next: T | ((prev: T) => T)) => void]",
+        "detail": "Declares panel-owned persisted state scoped under this namespace handle."
+      },
+      {
+        "name": "useScope",
+        "kind": "method",
+        "params": [
+          "childId: string"
+        ],
+        "returns": "ScopeHandle",
+        "detail": "Creates a child namespace scope handle nested under this handle."
+      }
+    ],
+    "audioAsset": [
+      {
+        "name": "length",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Decoded audio asset length in frames per channel."
+      },
+      {
+        "name": "sampleRate",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Source sample rate of the audio asset in Hz."
+      },
+      {
+        "name": "channels",
+        "kind": "property",
+        "params": [],
+        "returns": "Signal",
+        "detail": "Number of channels in the audio asset."
+      }
+    ],
+    "subscribedBuffer": [
+      {
+        "name": "length",
+        "kind": "property",
+        "params": [],
+        "returns": "number",
+        "detail": "Number of slots in the subscribed display buffer."
+      }
+    ]
+  },
+  "objectKeys": {
+    "useParam": [
+      {
+        "name": "id",
+        "type": "string",
+        "detail": "Stable automation ID segment (`^[a-zA-Z0-9_-]+$`). Derived from `name` when omitted.",
+        "values": []
+      },
+      {
+        "name": "name",
+        "type": "string",
+        "detail": "Parameter label shown in the host.",
+        "values": []
+      },
+      {
+        "name": "unit",
+        "type": "string",
+        "detail": "Display unit suffix such as dB, Hz, ms, or %.",
+        "values": []
+      },
+      {
+        "name": "default",
+        "type": "number",
+        "detail": "Starting parameter value.",
+        "values": []
+      },
+      {
+        "name": "min",
+        "type": "number",
+        "detail": "Lowest parameter value.",
+        "values": []
+      },
+      {
+        "name": "max",
+        "type": "number",
+        "detail": "Highest parameter value.",
+        "values": []
+      },
+      {
+        "name": "step",
+        "type": "number",
+        "detail": "Step increment between values.",
+        "values": []
+      },
+      {
+        "name": "choices",
+        "type": "readonly string[]",
+        "detail": "Named choices for a choice parameter.",
+        "values": []
+      },
+      {
+        "name": "hidden",
+        "type": "boolean",
+        "detail": "Hides the parameter from generic host UIs.",
+        "values": []
+      },
+      {
+        "name": "scale",
+        "type": "\"log\" | \"sqr\"",
+        "detail": "Non-linear parameter response curve.",
+        "values": [
+          "log",
+          "sqr"
+        ]
+      },
+      {
+        "name": "center",
+        "type": "number",
+        "detail": "Center value for a log parameter.",
+        "values": []
+      },
+      {
+        "name": "exponent",
+        "type": "number",
+        "detail": "Exponent for a square-law parameter.",
+        "values": []
+      }
+    ],
+    "createPluginOptions": [
+      {
+        "name": "refreshHz",
+        "type": "number",
+        "detail": "Panel refresh rate in Hz (default 30).",
+        "values": []
+      },
+      {
+        "name": "fontFeatures",
+        "type": "string | readonly string[]",
+        "detail": "Panel-wide OpenType font feature tags (e.g. \"tnum\" or [\"tnum\", \"zero\"]).",
+        "values": []
+      }
+    ],
+    "fftMagnitudeOptions": [
+      {
+        "name": "size",
+        "type": "number",
+        "detail": "Power-of-two FFT size in 64..=8192 (compile-time constant).",
+        "values": []
+      },
+      {
+        "name": "hop",
+        "type": "number",
+        "detail": "Hop size in samples (1..=size, default size / 2).",
+        "values": []
+      },
+      {
+        "name": "window",
+        "type": "FftWindow",
+        "detail": "Periodic analysis window (default \"hann\").",
+        "values": [
+          "hann",
+          "hamming",
+          "blackman",
+          "rect"
+        ]
+      },
+      {
+        "name": "smoothing",
+        "type": "Signal",
+        "detail": "Const or Block-rate smoothing factor in [0, 1) (default 0).",
+        "values": []
+      },
+      {
+        "name": "db",
+        "type": "boolean",
+        "detail": "Output magnitudes in dB when true, or linear magnitude when false.",
+        "values": []
+      },
+      {
+        "name": "floor",
+        "type": "number",
+        "detail": "Lower floor in dB when db: true (default -120).",
+        "values": []
+      }
+    ],
+    "audioAssetOptions": [
+      {
+        "name": "maxFrames",
+        "type": "number",
+        "detail": "Maximum permitted length in frames per channel.",
+        "values": []
+      },
+      {
+        "name": "truncate",
+        "type": "boolean",
+        "detail": "When true, truncate assets longer than maxFrames instead of failing at compile time.",
+        "values": []
+      }
+    ],
+    "useSignalOptions": [
+      {
+        "name": "name",
+        "type": "string",
+        "detail": "Optional display label for the subscribed signal.",
+        "values": []
+      },
+      {
+        "name": "min",
+        "type": "number",
+        "detail": "Optional minimum meter range.",
+        "values": []
+      },
+      {
+        "name": "max",
+        "type": "number",
+        "detail": "Optional maximum meter range.",
+        "values": []
+      }
+    ],
+    "hostReport": [
+      {
+        "name": "latencySamples",
+        "type": "Signal",
+        "detail": "Activation-fixed latency in samples (`Const` or `Init` rate only).",
+        "values": []
+      },
+      {
+        "name": "tailSamples",
+        "type": "Signal | \"none\" | \"infinite\"",
+        "detail": "Activation-fixed tail length in samples (`Const`/`Init`), \"none\", or \"infinite\".",
+        "values": [
+          "none",
+          "infinite"
+        ]
+      },
+      {
+        "name": "gainReductionDb",
+        "type": "Signal",
+        "detail": "Live gain adjustment in dB (negative for reduction, 0 unity, positive boost).",
+        "values": []
+      }
+    ],
+    "pluginIdentity": [
+      {
+        "name": "id",
+        "type": "string",
+        "detail": "Stable reverse-DNS CLAP plug-in identifier (frozen on release per ADR-0004).",
+        "values": []
+      },
+      {
+        "name": "vst3Fuid",
+        "type": "string",
+        "detail": "Explicit 32-hex-char VST3 class FUID override.",
+        "values": []
+      },
+      {
+        "name": "vendor",
+        "type": "string",
+        "detail": "Vendor name shown by plug-in hosts.",
+        "values": []
+      }
+    ],
+    "pluginBuses": [
+      {
+        "name": "main",
+        "type": "{ inputs?: readonly string[]; outputs?: readonly string[] }",
+        "detail": "Primary audio input and output bus channels.",
+        "values": []
+      },
+      {
+        "name": "auxInputs",
+        "type": "readonly AudioBusSpec[]",
+        "detail": "Auxiliary/sidechain input audio buses.",
+        "values": []
+      },
+      {
+        "name": "auxOutputs",
+        "type": "readonly AudioBusSpec[]",
+        "detail": "Auxiliary output audio buses.",
+        "values": []
+      }
+    ],
+    "audioBusSpec": [
+      {
+        "name": "name",
+        "type": "string",
+        "detail": "Bus name shown by the host (e.g. \"Sidechain\").",
+        "values": []
+      },
+      {
+        "name": "channels",
+        "type": "readonly string[]",
+        "detail": "Channel pin names on this bus (e.g. [\"SC L\", \"SC R\"]).",
+        "values": []
+      }
+    ]
+  },
+  "legacyFilters": {
+    "components": [
+      "Dsp"
+    ],
+    "globalProps": [
+      "slider",
+      "typeSlider"
+    ],
+    "componentProps": {
+      "Canvas": [
+        "viewport",
+        "image",
+        "srcX",
+        "srcY",
+        "drawWidth",
+        "drawHeight"
+      ]
+    },
+    "intrinsics": [
+      "defineEffect",
+      "defineSlider",
+      "defineBuffer",
+      "defineConfig",
+      "defineResource",
+      "pinsByConfig",
+      "pointer",
+      "handleOf",
+      "stringAt",
+      "sliders",
+      "samples",
+      "_global",
+      "gmem"
+    ]
+  },
+  "midiEventTypes": [
+    "noteOn",
+    "noteOff",
+    "cc",
+    "pitchBend",
+    "aftertouch",
+    "polyAftertouch",
+    "programChange",
+    "perNotePitchBend",
+    "perNoteCc",
+    "perNoteManagement",
+    "noteChoke",
+    "other"
+  ]
+}

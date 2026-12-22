@@ -1,0 +1,16 @@
+[package]
+name = "gedk-section-chat"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+gedk.workspace = true
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true

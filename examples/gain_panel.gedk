@@ -1,0 +1,66 @@
+// Stereo gain and pan with peak meters. Its panel is the Rust view in `gain_panel.panel.rs`.
+import { bus, createPlugin, feedback, host, select, useDsp, useParam, useSignal } from "gedk/std";
+
+function GainPanel() {
+  const gainDb = useParam({
+    id: "gainDb",
+    name: "Gain (dB)",
+    default: 0,
+    min: -24,
+    max: 12,
+    step: 0.1,
+  });
+  const pan = useParam({
+    id: "pan",
+    name: "Pan",
+    default: 0,
+    min: -1,
+    max: 1,
+    step: 0.01,
+  });
+  const mute = useParam({
+    id: "mute",
+    name: "Mute",
+    default: 0,
+    min: 0,
+    max: 1,
+    step: 1,
+  });
+
+  const dsp = useDsp(
+    (input: SignalBus<2>, p: { gainDb: Signal; pan: Signal; mute: Signal }) => {
+      const gainLin = Math.pow(10, p.gainDb / 20);
+      // Per-sample decay: the peaks fall by 1/e in 0.3 s, the held peak in 3 s.
+      const fall = Math.exp(-1 / (0.3 * host.sampleRate));
+      const holdFall = Math.exp(-1 / (3 * host.sampleRate));
+      const g = select(p.mute !== 0, 0, gainLin);
+      const lGain = g * select(p.pan > 0, 1 - p.pan, 1);
+      const rGain = g * select(p.pan < 0, 1 + p.pan, 1);
+      const outL = input[0] * lGain;
+      const outR = input[1] * rGain;
+      const peakL = feedback((prev: Signal): Signal => Math.max(Math.abs(outL), prev * fall));
+      const peakR = feedback((prev: Signal): Signal => Math.max(Math.abs(outR), prev * fall));
+      const holdPeak = feedback((prev: Signal): Signal =>
+        Math.max(Math.max(peakL, peakR), prev * holdFall),
+      );
+      return {
+        output: bus(outL, outR),
+        signals: { peakL, peakR, holdPeak },
+      };
+    },
+    { gainDb, pan, mute },
+  );
+
+  useSignal(dsp.peakL, { name: "Peak L" });
+  useSignal(dsp.peakR, { name: "Peak R" });
+  useSignal(dsp.holdPeak, { name: "Peak hold" });
+  return null;
+}
+
+export default createPlugin(GainPanel, {
+  name: "Gain Panel",
+  description: "Gain Panel",
+  tags: ["utility", "gain", "ui"],
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

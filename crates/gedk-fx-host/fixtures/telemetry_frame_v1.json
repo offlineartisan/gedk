@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "bytes_hex": "4745444b010f00002a00008005000000efbeadde030000000000403f0000003f0000003f0000803e0000203f0000c03e0000c03e0000003e03000000020000000000403f0000803e000000bf030000000000003e0000603f000080be020000000000003f000000bf04000000000000bf0000803e0000403f000000be",
+  "expected": {
+    "sequence": 23622320170,
+    "frames_processed": 16620830447,
+    "has_dev_telemetry": true,
+    "plugin_loaded": true,
+    "bypass": true,
+    "input_peak": [0.75, 0.5],
+    "input_rms": [0.5, 0.25],
+    "output_peak": [0.625, 0.375],
+    "output_rms": [0.375, 0.125],
+    "meters": [0.75, 0.25, -0.5],
+    "displays": [
+      [0.125, 0.875, -0.25],
+      [0.5, -0.5]
+    ],
+    "output_scope": [-0.5, 0.25, 0.75, -0.125]
+  },
+  "truncation_lengths": {
+    "header": 63,
+    "meters": 70,
+    "display_header": 78,
+    "display_payload": 86,
+    "scope_header": 106,
+    "scope_payload": 114
+  }
+}

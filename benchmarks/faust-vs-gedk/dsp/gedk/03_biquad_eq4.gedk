@@ -1,0 +1,97 @@
+// 03: Stereo 4-band cascaded RBJ parametric EQ (LowShelf -> Peak1 -> Peak2 -> HighShelf, TDF-II).
+import { bus, createPlugin, feedback, host, useDsp, useParam } from "gedk/std";
+
+function biquadTdf2(
+  x: Signal,
+  b0: Signal,
+  b1: Signal,
+  b2: Signal,
+  a1: Signal,
+  a2: Signal,
+): Signal {
+  const st = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+    const s1 = prev[0];
+    const s2 = prev[1];
+    const y = b0 * x + s1;
+    const nextS1 = b1 * x - a1 * y + s2;
+    const nextS2 = b2 * x - a2 * y;
+    return bus(nextS1, nextS2, y);
+  });
+  return st[2];
+}
+
+function lowShelf(x: Signal, fc: Signal, gainDb: Signal): Signal {
+  const a = Math.pow(10, gainDb * 0.025);
+  const w0 = (2 * Math.PI * fc) / host.sampleRate;
+  const cw = Math.cos(w0);
+  const sw = Math.sin(w0);
+  const alpha = sw * 0.5 * Math.SQRT2;
+  const twoSqrtAAlpha = 2 * Math.sqrt(a) * alpha;
+  const invA0 = 1 / (a + 1 + (a - 1) * cw + twoSqrtAAlpha);
+  const b0 = a * (a + 1 - (a - 1) * cw + twoSqrtAAlpha) * invA0;
+  const b1 = 2 * a * (a - 1 - (a + 1) * cw) * invA0;
+  const b2 = a * (a + 1 - (a - 1) * cw - twoSqrtAAlpha) * invA0;
+  const a1 = -2 * (a - 1 + (a + 1) * cw) * invA0;
+  const a2 = (a + 1 + (a - 1) * cw - twoSqrtAAlpha) * invA0;
+  return biquadTdf2(x, b0, b1, b2, a1, a2);
+}
+
+function peakEq(x: Signal, fc: Signal, q: Signal, gainDb: Signal): Signal {
+  const a = Math.pow(10, gainDb * 0.025);
+  const w0 = (2 * Math.PI * fc) / host.sampleRate;
+  const cw = Math.cos(w0);
+  const alpha = Math.sin(w0) / (2 * q);
+  const invA0 = 1 / (1 + alpha / a);
+  const b0 = (1 + alpha * a) * invA0;
+  const b1 = -2 * cw * invA0;
+  const b2 = (1 - alpha * a) * invA0;
+  const a1 = -2 * cw * invA0;
+  const a2 = (1 - alpha / a) * invA0;
+  return biquadTdf2(x, b0, b1, b2, a1, a2);
+}
+
+function highShelf(x: Signal, fc: Signal, gainDb: Signal): Signal {
+  const a = Math.pow(10, gainDb * 0.025);
+  const w0 = (2 * Math.PI * fc) / host.sampleRate;
+  const cw = Math.cos(w0);
+  const sw = Math.sin(w0);
+  const alpha = sw * 0.5 * Math.SQRT2;
+  const twoSqrtAAlpha = 2 * Math.sqrt(a) * alpha;
+  const invA0 = 1 / (a + 1 - (a - 1) * cw + twoSqrtAAlpha);
+  const b0 = a * (a + 1 + (a - 1) * cw + twoSqrtAAlpha) * invA0;
+  const b1 = -2 * a * (a - 1 + (a + 1) * cw) * invA0;
+  const b2 = a * (a + 1 + (a - 1) * cw - twoSqrtAAlpha) * invA0;
+  const a1 = 2 * (a - 1 - (a + 1) * cw) * invA0;
+  const a2 = (a + 1 - (a - 1) * cw - twoSqrtAAlpha) * invA0;
+  return biquadTdf2(x, b0, b1, b2, a1, a2);
+}
+
+function BiquadEq4() {
+  const lowGain = useParam({ id: "lowGain", name: "Low Gain", default: 3.0, min: -18, max: 18, step: 0.1 });
+  const mid1Gain = useParam({ id: "mid1Gain", name: "Mid1 Gain", default: -2.5, min: -18, max: 18, step: 0.1 });
+  const mid2Gain = useParam({ id: "mid2Gain", name: "Mid2 Gain", default: 4.0, min: -18, max: 18, step: 0.1 });
+  const highGain = useParam({ id: "highGain", name: "High Gain", default: -2.0, min: -18, max: 18, step: 0.1 });
+
+  useDsp(
+    (
+      input: SignalBus<2>,
+      p: { lowGain: Signal; mid1Gain: Signal; mid2Gain: Signal; highGain: Signal },
+    ): SignalBus<2> => {
+      const chain = (x: Signal): Signal => {
+        const s1 = lowShelf(x, 120, p.lowGain);
+        const s2 = peakEq(s1, 650, 1.4, p.mid1Gain);
+        const s3 = peakEq(s2, 3200, 1.8, p.mid2Gain);
+        return highShelf(s3, 9500, p.highGain);
+      };
+      return bus(chain(input[0]), chain(input[1]));
+    },
+    { lowGain, mid1Gain, mid2Gain, highGain },
+  );
+  return null;
+}
+
+export default createPlugin(BiquadEq4, {
+  name: "4-Band Parametric EQ",
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

@@ -1,0 +1,132 @@
+{
+  "includes": [
+    "behavioral/schema_extensions.json",
+    "behavioral/math_combinators_modulation.json",
+    "behavioral/osc_synthesis.json",
+    "behavioral/filters_dynamics.json",
+    "behavioral/distortion.json",
+    "behavioral/time_texture.json",
+    "behavioral/physical.json",
+    "behavioral/hooks.json"
+  ],
+  "cases": [
+    {
+      "id": "stereo-gain-param-scaling",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { createPlugin, useDsp, useParam } from \"gedk/std\";\nfunction Gain() {\n  const gain = useParam({ id: \"gain\", name: \"Gain\", default: 1, min: 0, max: 4, step: 0.01 });\n  useDsp((input: SignalBus<2>, p: { gain: Signal }): SignalBus<2> => input.map((x) => x * p.gain), { gain });\n  return <Box width={100} height={80}><Knob param={gain} /></Box>;\n}\nexport default createPlugin(<Gain name=\"Gain\" inputs={[\"L\", \"R\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": { "gain": 0.5 },
+      "inputs": [
+        [1.0, -0.5, 0.25, 0.0],
+        [-1.0, 0.5, 0.75, 2.0]
+      ],
+      "expectedOutputs": [
+        [0.5, -0.25, 0.125, 0.0],
+        [-0.5, 0.25, 0.375, 1.0]
+      ],
+      "tolerance": 1e-9
+    },
+    {
+      "id": "unified-numeric-safety-contract",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nfunction NumericProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<1> =>\n    input.map((x) => {\n      const z = x - x;\n      const d = 1 / z;\n      const r = 5 % z;\n      const s = Math.sqrt(-4 + z);\n      const l1 = Math.log(z);\n      const l2 = Math.log10(-2 + z);\n      const l3 = Math.log2(z);\n      return d + r + s + l1 + l2 + l3 + Math.sqrt(9) + (7 % 3);\n    })\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<NumericProbe name=\"NumericProbe\" inputs={[\"In\"]} outputs={[\"Out\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [[1.0, 2.0, -3.0, 0.0]],
+      "expectedOutputs": [[4.0, 4.0, 4.0, 4.0]],
+      "tolerance": 1e-9
+    },
+    {
+      "id": "stateful-z1-and-feedback-integrator",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, feedback, useDsp, z1 } from \"gedk/std\";\nfunction StateProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<2> => {\n    const delayed = z1(input[0]);\n    const acc = feedback((prev: Signal) => prev + input[1]);\n    return bus(delayed, acc);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<StateProbe name=\"StateProbe\" inputs={[\"L\", \"R\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [1.0, 2.0, 3.0, 4.0],
+        [0.25, 0.25, 0.5, -0.5]
+      ],
+      "expectedOutputs": [
+        [0.0, 1.0, 2.0, 3.0],
+        [0.25, 0.5, 1.0, 0.5]
+      ],
+      "tolerance": 1e-9
+    },
+    {
+      "id": "signal-bus-swap-and-equal-power-pan",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nfunction PanProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<2> => input.pan(0).swap());\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<PanProbe name=\"PanProbe\" inputs={[\"In\"]} outputs={[\"L\", \"R\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [[1.0, -2.0]],
+      "expectedOutputs": [
+        [0.7071067811865476, -1.4142135623730951],
+        [0.7071067811865476, -1.4142135623730951]
+      ],
+      "tolerance": 1e-9
+    },
+    {
+      "id": "host-context-sample-rate-and-report",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, host, useDsp } from \"gedk/std\";\nfunction HostProbe() {\n  useDsp((input: SignalBus<1>) => ({\n    output: input.map((x) => x + host.sampleRate / 1000),\n    report: {\n      latencySamples: 128,\n      tailSamples: 512,\n    },\n  }));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<HostProbe name=\"HostProbe\" inputs={[\"In\"]} outputs={[\"Out\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [[0.5, -0.5]],
+      "expectedOutputs": [[48.5, 47.5]],
+      "expectedReport": {
+        "latencySamples": 128,
+        "tailSamples": 512
+      },
+      "tolerance": 1e-9
+    },
+    {
+      "id": "stdlib-db-to-gain-composition",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, dbToGain, useDsp } from \"gedk/std\";\nfunction StdProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<1> => input.map((x) => x * dbToGain(6.020599913279624)));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<StdProbe name=\"StdProbe\" inputs={[\"In\"]} outputs={[\"Out\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [[0.5, -0.25]],
+      "expectedOutputs": [[1.0, -0.5]],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "midi-transpose-and-voice-gate",
+      "capability": "midi",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp, useMidi } from \"gedk/std\";\nfunction MidiProbe() {\n  useMidi((ev) => {\n    if (ev.kind === \"noteOn\" || ev.kind === \"noteOff\") {\n      return { ...ev, note: ev.note + 12 };\n    }\n    return ev;\n  });\n  useDsp((input: SignalBus<1>): SignalBus<1> => input.map(() => midiGate() * midiNote()));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<MidiProbe name=\"MidiProbe\" inputs={[\"In\"]} outputs={[\"Out\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [[0.0, 0.0, 0.0, 0.0]],
+      "midiIn": [
+        { "offset": 1, "bytes": [144, 60, 100] },
+        { "offset": 3, "bytes": [128, 60, 0] }
+      ],
+      "expectedOutputs": [[0.0, 72.0, 72.0, 0.0]],
+      "expectedMidiOut": [
+        { "offset": 1, "bytes": [144, 72, 100] },
+        { "offset": 3, "bytes": [128, 72, 0] }
+      ],
+      "tolerance": 1e-9
+    }
+  ]
+}

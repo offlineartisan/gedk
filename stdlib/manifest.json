@@ -1,0 +1,118 @@
+{
+  "specifier": "gedk/std",
+  "modulePrefix": "@gedk/std/",
+  "modules": [
+    {
+      "specifier": "gedk/std",
+      "subpath": null,
+      "id": "@gedk/std/index.gedk",
+      "file": "index.gedk",
+      "description": "Umbrella barrel re-exporting all gedk standard library modules"
+    },
+    {
+      "specifier": "gedk/std/math",
+      "subpath": "math",
+      "id": "@gedk/std/math.gedk",
+      "file": "math.gedk",
+      "description": "Numerically safe math, unit conversions, smoothing, and DC blocking"
+    },
+    {
+      "specifier": "gedk/std/combinators",
+      "subpath": "combinators",
+      "id": "@gedk/std/combinators.gedk",
+      "file": "combinators.gedk",
+      "description": "Higher-order signal routing combinators (chain, pipeDsp, wetDry, parallel, midSide, stereo, oversample2x, withMeter)"
+    },
+    {
+      "specifier": "gedk/std/osc",
+      "subpath": "osc",
+      "id": "@gedk/std/osc.gedk",
+      "file": "osc.gedk",
+      "description": "Anti-aliased PolyBLEP/PolyBLAMP oscillators, variable-shape, hard-sync, impulse train, stepped noise, and LFSR noise"
+    },
+    {
+      "specifier": "gedk/std/synthesis",
+      "subpath": "synthesis",
+      "id": "@gedk/std/synthesis.gedk",
+      "file": "synthesis.gedk",
+      "description": "Additive, 2-D wavetable, wave-terrain, formant, VOSIM, grainlet, phase-distortion, and 4-operator FM synthesis"
+    },
+    {
+      "specifier": "gedk/std/lfo",
+      "subpath": "lfo",
+      "id": "@gedk/std/lfo.gedk",
+      "file": "lfo.gedk",
+      "description": "Audio-rate LFOs and modulation scaling helpers"
+    },
+    {
+      "specifier": "gedk/std/envelopes",
+      "subpath": "envelopes",
+      "id": "@gedk/std/envelopes.gedk",
+      "file": "envelopes.gedk",
+      "description": "Sample-accurate ADSR/AR/decay envelopes and peak/RMS followers"
+    },
+    {
+      "specifier": "gedk/std/modulation",
+      "subpath": "modulation",
+      "id": "@gedk/std/modulation.gedk",
+      "file": "modulation.gedk",
+      "description": "Edge detectors, sample-and-hold, easing, keyframes, function/segment generators, Lorenz chaos, clocked randoms, pitch/hysteresis quantizers, and fractional tick clocks"
+    },
+    {
+      "specifier": "gedk/std/filters",
+      "subpath": "filters",
+      "id": "@gedk/std/filters.gedk",
+      "file": "filters.gedk",
+      "description": "One-pole, Cytomic TPT SVF, biquad EQ, and DC-blocker filter stages"
+    },
+    {
+      "specifier": "gedk/std/distortion",
+      "subpath": "distortion",
+      "id": "@gedk/std/distortion.gedk",
+      "file": "distortion.gedk",
+      "description": "Soft/hard clipping, overdrive, fuzz, wavefolder, bitcrusher, and multi-mode distortion"
+    },
+    {
+      "specifier": "gedk/std/time",
+      "subpath": "time",
+      "id": "@gedk/std/time.gedk",
+      "file": "time.gedk",
+      "description": "Fractional delay primitives, delay, ping-pong, chorus, flanger, ensemble, wow & flutter, tremolo, auto-pan, comb, allpass, diffuser, Schroeder reverb, and plate reverb"
+    },
+    {
+      "specifier": "gedk/std/texture",
+      "subpath": "texture",
+      "id": "@gedk/std/texture.gedk",
+      "file": "texture.gedk",
+      "description": "Freezable circular buffers, granular synthesis, delay-line pitch shifting, looping delay, and multitap delay"
+    },
+    {
+      "specifier": "gedk/std/dynamics",
+      "subpath": "dynamics",
+      "id": "@gedk/std/dynamics.gedk",
+      "file": "dynamics.gedk",
+      "description": "Gain, compressor, limiter, and noise gate stages"
+    },
+    {
+      "specifier": "gedk/std/physical",
+      "subpath": "physical",
+      "id": "@gedk/std/physical.gedk",
+      "file": "physical.gedk",
+      "description": "Physical modeling modal resonator bank, waveguide string, and bow, blow, strike, and pluck exciters"
+    },
+    {
+      "specifier": "gedk/std/instruments",
+      "subpath": "instruments",
+      "id": "@gedk/std/instruments.gedk",
+      "file": "instruments.gedk",
+      "description": "Polyphony combinator, voice builders, and complete functional synthesizers"
+    },
+    {
+      "specifier": "gedk/std/hooks",
+      "subpath": "hooks",
+      "id": "@gedk/std/hooks.gedk",
+      "file": "hooks.gedk",
+      "description": "Composable declarative TSX hooks and drop-in control strip components"
+    }
+  ]
+}

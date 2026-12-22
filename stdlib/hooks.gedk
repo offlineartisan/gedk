@@ -1,0 +1,1420 @@
+/**
+ * Composable declarative UI hooks (`useGain`, `useFilter`, `useLadderFilter`,
+ * `useDistortion`, `useLfo`, `useDelay`, `useChorus`, `useEnsemble`, `useReverb`,
+ * `usePlateReverb`, `useGranular`, `useCompressor`, `useEnvelope`,
+ * `useFunctionGenerator`, `useMonoSynth`, `usePolySynth`, `useFmSynth`,
+ * `usePluckSynth`, `useDrumSynth`). A device's controls belong in its Rust panel
+ * (`<entry>.panel.rs`).
+ */
+
+import type { DspOutput, DspProcessor, DspStage } from "./combinators.gedk";
+import { distortion } from "./distortion.gedk";
+import { compressorWithGr, gainStage } from "./dynamics.gedk";
+import { adsr, peakFollower } from "./envelopes.gedk";
+import { ladderLowpass, svf } from "./filters.gedk";
+import { drumSynth, fmSynth, monoSynth, pluckSynth, polySynth } from "./instruments.gedk";
+import { lfo, octavesToRatio, unipolar } from "./lfo.gedk";
+import { clamp, dbToGain, safeNum } from "./math.gedk";
+import { functionGenerator } from "./modulation.gedk";
+import { granular } from "./texture.gedk";
+import { chorus, delayStage, ensemble, plateReverb, schroederReverb } from "./time.gedk";
+
+export interface FilterMod {
+  readonly cutoffOctaves?: Signal;
+  readonly resonanceMod?: Signal;
+}
+
+export interface DistortionMod {
+  readonly driveMod?: Signal;
+  readonly mixMod?: Signal;
+}
+
+export interface SynthMod {
+  readonly pitchOctaves?: Signal;
+  readonly cutoffOctaves?: Signal;
+  readonly gainMod?: Signal;
+}
+
+export interface StdMeterSignals {
+  readonly level: Signal;
+  readonly wave: SignalBuffer;
+}
+
+export interface CompMeterSignals {
+  readonly grDb: Signal;
+  readonly level: Signal;
+  readonly wave: SignalBuffer;
+}
+
+export interface MonoSynthSignals {
+  readonly level: Signal;
+  readonly env: Signal;
+  readonly gate: Signal;
+  readonly freq: Signal;
+  readonly wave: SignalBuffer;
+}
+
+export interface PolySynthSignals {
+  readonly level: Signal;
+  readonly wave: SignalBuffer;
+}
+
+function makeMeterOutput(out: SignalBus<2>): DspOutput<2, StdMeterSignals> {
+  const mono = (out[0] + out[1]) * 0.5;
+  const level = peakFollower(3, 80)(Math.max(Math.abs(out[0]), Math.abs(out[1])));
+  return {
+    output: out,
+    signals: {
+      level,
+      wave: ringBuffer(mono, 256),
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Effect hooks
+// ---------------------------------------------------------------------------
+
+/** Declares a dB gain parameter and returns `{ gain, stage, process }`. */
+export function useGain(opts?: { id?: string; name?: string; scope?: ScopeHandle; gainDb?: number }) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const gain = scope.useParam({
+    id: "gain",
+    name: `${prefix}Gain`,
+    unit: "dB",
+    default: opts?.gainDb ?? 0,
+    min: -60,
+    max: 24,
+    step: 0.1,
+  });
+  const stage = (input: SignalBus<2>): SignalBus<2> => gainStage<2>(gain.value)(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { gain, stage, process };
+}
+
+/** Declares distortion controls (`mode`, `drive`, `tone`, `mix`) and returns `{ mode, drive, tone, mix, withMod, stage, process }`. */
+export function useDistortion(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  mode?: number;
+  drive?: number;
+  tone?: number;
+  mix?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const mode = scope.useParam({
+    id: "mode",
+    name: `${prefix}Mode`,
+    default: opts?.mode ?? 0,
+    choices: ["Soft", "Hard", "Overdrive", "Fuzz", "Fold", "Crush"],
+  });
+  const drive = scope.useParam({
+    id: "drive",
+    name: `${prefix}Drive`,
+    unit: "dB",
+    default: opts?.drive ?? 15,
+    min: 0,
+    max: 48,
+    step: 0.1,
+  });
+  const tone = scope.useParam({
+    id: "tone",
+    name: `${prefix}Tone`,
+    unit: "Hz",
+    default: opts?.tone ?? 5000,
+    min: 200,
+    max: 18000,
+    scale: "log",
+    center: 2500,
+  });
+  const mix = scope.useParam({
+    id: "mix",
+    name: `${prefix}Mix`,
+    default: opts?.mix ?? 1,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const withMod = (mod?: DistortionMod): DspStage<2, 2> => (input: SignalBus<2>): SignalBus<2> =>
+    distortion<2>(
+      mode.value,
+      drive.value + (mod?.driveMod ?? 0),
+      tone.value,
+      mix.value + (mod?.mixMod ?? 0),
+    )(input);
+  const stage = (input: SignalBus<2>): SignalBus<2> => withMod()(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { mode, drive, tone, mix, withMod, stage, process };
+}
+
+/** Declares ZDF SVF filter controls (`mode`, `cutoff`, `resonance`) and returns `{ mode, cutoff, resonance, withMod, stage, process }`. */
+export function useFilter(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  mode?: number;
+  cutoff?: number;
+  resonance?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const mode = scope.useParam({
+    id: "mode",
+    name: `${prefix}Mode`,
+    default: opts?.mode ?? 0,
+    choices: ["LP", "HP", "BP", "Notch"],
+  });
+  const cutoff = scope.useParam({
+    id: "cutoff",
+    name: `${prefix}Cutoff`,
+    unit: "Hz",
+    default: opts?.cutoff ?? 1800,
+    min: 20,
+    max: 20000,
+    scale: "log",
+    center: 1000,
+  });
+  const resonance = scope.useParam({
+    id: "resonance",
+    name: `${prefix}Resonance`,
+    default: opts?.resonance ?? 0.25,
+    min: 0,
+    max: 0.95,
+    step: 0.01,
+  });
+  const withMod = (mod?: FilterMod): DspStage<2, 2> => (input: SignalBus<2>): SignalBus<2> => {
+    const c = cutoff.value * octavesToRatio(mod?.cutoffOctaves ?? 0);
+    const r = resonance.value + (mod?.resonanceMod ?? 0);
+    return svf<2>(mode.value, c, r)(input);
+  };
+  const stage = (input: SignalBus<2>): SignalBus<2> => withMod()(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { mode, cutoff, resonance, withMod, stage, process };
+}
+
+/** Declares LFO controls (`rate`, `depth`, `shape`) and returns `{ rate, depth, shape, bipolar, unipolar }`. */
+export function useLfo(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  rate?: number;
+  depth?: number;
+  shape?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const rate = scope.useParam({
+    id: "rate",
+    name: `${prefix}Rate`,
+    unit: "Hz",
+    default: opts?.rate ?? 1.5,
+    min: 0.05,
+    max: 20,
+    scale: "log",
+    center: 2,
+  });
+  const depth = scope.useParam({
+    id: "depth",
+    name: `${prefix}Depth`,
+    default: opts?.depth ?? 0.5,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const shape = scope.useParam({
+    id: "shape",
+    name: `${prefix}Shape`,
+    default: opts?.shape ?? 0,
+    choices: ["Sine", "Tri", "Saw", "Square"],
+  });
+  const bipolar = (): Signal => lfo(rate.value, shape.value) * depth.value;
+  const uni = (): Signal => unipolar(lfo(rate.value, shape.value)) * depth.value;
+  return { rate, depth, shape, bipolar, unipolar: uni };
+}
+
+/** Declares delay controls (`time`, `feedback`, `mix`) and returns `{ time, feedback, mix, stage, process }`. */
+export function useDelay(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  time?: number;
+  feedback?: number;
+  mix?: number;
+  maxMs?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const maxMs = opts?.maxMs ?? 2000;
+  const defTime = opts?.time ?? (maxMs < 320 ? maxMs : 320);
+  const time = scope.useParam({
+    id: "time",
+    name: `${prefix}Time`,
+    unit: "ms",
+    default: defTime,
+    min: 1,
+    max: maxMs,
+    step: 1,
+  });
+  const fb = scope.useParam({
+    id: "feedback",
+    name: `${prefix}Feedback`,
+    default: opts?.feedback ?? 0.35,
+    min: 0,
+    max: 0.92,
+    step: 0.01,
+  });
+  const mix = scope.useParam({
+    id: "mix",
+    name: `${prefix}Mix`,
+    default: opts?.mix ?? 0.3,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const stage = (input: SignalBus<2>): SignalBus<2> =>
+    delayStage<2>(time.value, fb.value, mix.value, maxMs)(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { time, feedback: fb, mix, stage, process };
+}
+
+/** Declares chorus controls (`rate`, `depth`, `mix`) and returns `{ rate, depth, mix, stage, process }`. */
+export function useChorus(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  rate?: number;
+  depth?: number;
+  mix?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const rate = scope.useParam({
+    id: "rate",
+    name: `${prefix}Rate`,
+    unit: "Hz",
+    default: opts?.rate ?? 0.6,
+    min: 0.05,
+    max: 8,
+    step: 0.01,
+  });
+  const depth = scope.useParam({
+    id: "depth",
+    name: `${prefix}Depth`,
+    unit: "ms",
+    default: opts?.depth ?? 4,
+    min: 0.2,
+    max: 12,
+    step: 0.1,
+  });
+  const mix = scope.useParam({
+    id: "mix",
+    name: `${prefix}Mix`,
+    default: opts?.mix ?? 0.45,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const stage = (input: SignalBus<2>): SignalBus<2> =>
+    chorus(rate.value, depth.value, mix.value)(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { rate, depth, mix, stage, process };
+}
+
+/** Declares Schroeder reverb controls (`roomSize`, `damp`, `mix`) and returns `{ roomSize, damp, mix, stage, process }`. */
+export function useReverb(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  roomSize?: number;
+  damp?: number;
+  mix?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const roomSize = scope.useParam({
+    id: "room_size",
+    name: `${prefix}Size`,
+    default: opts?.roomSize ?? 0.65,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const damp = scope.useParam({
+    id: "damp",
+    name: `${prefix}Damp`,
+    default: opts?.damp ?? 0.35,
+    min: 0,
+    max: 0.95,
+    step: 0.01,
+  });
+  const mix = scope.useParam({
+    id: "mix",
+    name: `${prefix}Mix`,
+    default: opts?.mix ?? 0.3,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const stage = (input: SignalBus<2>): SignalBus<2> =>
+    schroederReverb(roomSize.value, damp.value, mix.value)(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { roomSize, damp, mix, stage, process };
+}
+
+/** Declares compressor controls (`threshold`, `ratio`, `attack`, `release`, `makeup`) and returns `{ threshold, ratio, attack, release, makeup, stage, process }`. */
+export function useCompressor(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  threshold?: number;
+  ratio?: number;
+  attack?: number;
+  release?: number;
+  makeup?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const threshold = scope.useParam({
+    id: "threshold",
+    name: `${prefix}Threshold`,
+    unit: "dB",
+    default: opts?.threshold ?? -18,
+    min: -60,
+    max: 0,
+    step: 0.5,
+  });
+  const ratio = scope.useParam({
+    id: "ratio",
+    name: `${prefix}Ratio`,
+    default: opts?.ratio ?? 4,
+    min: 1,
+    max: 20,
+    step: 0.1,
+  });
+  const attack = scope.useParam({
+    id: "attack",
+    name: `${prefix}Attack`,
+    unit: "ms",
+    default: opts?.attack ?? 10,
+    min: 0.5,
+    max: 200,
+    step: 0.5,
+  });
+  const release = scope.useParam({
+    id: "release",
+    name: `${prefix}Release`,
+    unit: "ms",
+    default: opts?.release ?? 120,
+    min: 5,
+    max: 1000,
+    step: 1,
+  });
+  const makeup = scope.useParam({
+    id: "makeup",
+    name: `${prefix}Makeup`,
+    unit: "dB",
+    default: opts?.makeup ?? 0,
+    min: -12,
+    max: 24,
+    step: 0.5,
+  });
+  const process = (input: SignalBus<2>): DspOutput<2, CompMeterSignals> => {
+    const res = compressorWithGr(
+      threshold.value,
+      ratio.value,
+      attack.value,
+      release.value,
+      makeup.value,
+    )(input);
+    const mono = (res.output[0] + res.output[1]) * 0.5;
+    return {
+      output: res.output,
+      signals: {
+        grDb: res.signals.grDb,
+        level: res.signals.level,
+        wave: ringBuffer(mono, 256),
+      },
+    };
+  };
+  const stage = (input: SignalBus<2>): SignalBus<2> => process(input).output;
+  return { threshold, ratio, attack, release, makeup, stage, process };
+}
+
+/** Declares ADSR envelope controls (`attack`, `decay`, `sustain`, `release`) and returns `{ attack, decay, sustain, release, apply }`. */
+export function useEnvelope(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  attack?: number;
+  decay?: number;
+  sustain?: number;
+  release?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const attack = scope.useParam({
+    id: "attack",
+    name: `${prefix}Attack`,
+    unit: "ms",
+    default: opts?.attack ?? 10,
+    min: 0.5,
+    max: 5000,
+    scale: "log",
+    center: 50,
+  });
+  const decay = scope.useParam({
+    id: "decay",
+    name: `${prefix}Decay`,
+    unit: "ms",
+    default: opts?.decay ?? 180,
+    min: 1,
+    max: 5000,
+    scale: "log",
+    center: 200,
+  });
+  const sustain = scope.useParam({
+    id: "sustain",
+    name: `${prefix}Sustain`,
+    default: opts?.sustain ?? 0.65,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const release = scope.useParam({
+    id: "release",
+    name: `${prefix}Release`,
+    unit: "ms",
+    default: opts?.release ?? 240,
+    min: 1,
+    max: 10000,
+    scale: "log",
+    center: 300,
+  });
+  const apply = (gate: Signal, trigger: Signal = 0): Signal =>
+    adsr(gate, attack.value, decay.value, sustain.value, release.value, trigger);
+  return { attack, decay, sustain, release, apply };
+}
+
+/** Options for `useLadderFilter`. */
+export interface UseLadderFilterOpts {
+  readonly id?: string;
+  readonly name?: string;
+  readonly scope?: ScopeHandle;
+  readonly cutoff?: number;
+  readonly resonance?: number;
+  readonly drive?: number;
+  readonly passbandComp?: number;
+}
+
+/** Return value of `useLadderFilter`. */
+export interface LadderFilterHook {
+  readonly cutoff: Param;
+  readonly resonance: Param;
+  readonly drive: Param;
+  readonly passbandComp: Param;
+  readonly withMod: (mod?: FilterMod) => DspStage<2, 2>;
+  readonly stage: DspStage<2, 2>;
+  readonly process: DspProcessor<2, 2, StdMeterSignals>;
+}
+
+/** Declares 4-pole ladder lowpass filter controls (`cutoff`, `resonance`, `drive`, `passbandComp`) and returns `{ cutoff, resonance, drive, passbandComp, withMod, stage, process }`. */
+export function useLadderFilter(opts?: UseLadderFilterOpts): LadderFilterHook {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const cutoff = scope.useParam({
+    id: "cutoff",
+    name: `${prefix}Cutoff`,
+    unit: "Hz",
+    default: opts?.cutoff ?? 1800,
+    min: 20,
+    max: 20000,
+    scale: "log",
+    center: 1000,
+  });
+  const resonance = scope.useParam({
+    id: "resonance",
+    name: `${prefix}Resonance`,
+    default: opts?.resonance ?? 0.25,
+    min: 0,
+    max: 0.95,
+    step: 0.01,
+  });
+  const drive = scope.useParam({
+    id: "drive",
+    name: `${prefix}Drive`,
+    default: opts?.drive ?? 1,
+    min: 1,
+    max: 8,
+    step: 0.05,
+  });
+  const passbandComp = scope.useParam({
+    id: "passband_comp",
+    name: `${prefix}Comp`,
+    default: opts?.passbandComp ?? 0,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const withMod = (mod?: FilterMod): DspStage<2, 2> => (input: SignalBus<2>): SignalBus<2> => {
+    const c = cutoff.value * octavesToRatio(mod?.cutoffOctaves ?? 0);
+    const r = resonance.value + (mod?.resonanceMod ?? 0);
+    return ladderLowpass<2>(c, r, drive.value, passbandComp.value)(input);
+  };
+  const stage = (input: SignalBus<2>): SignalBus<2> => withMod()(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { cutoff, resonance, drive, passbandComp, withMod, stage, process };
+}
+
+/** Options for `usePlateReverb`. */
+export interface UsePlateReverbOpts {
+  readonly id?: string;
+  readonly name?: string;
+  readonly scope?: ScopeHandle;
+  readonly decay?: number;
+  readonly diffusion?: number;
+  readonly damp?: number;
+  readonly modDepth?: number;
+  readonly mix?: number;
+}
+
+/** Return value of `usePlateReverb`. */
+export interface PlateReverbHook {
+  readonly decay: Param;
+  readonly diffusion: Param;
+  readonly damp: Param;
+  readonly modDepth: Param;
+  readonly mix: Param;
+  readonly stage: DspStage<2, 2>;
+  readonly process: DspProcessor<2, 2, StdMeterSignals>;
+}
+
+/** Declares Griesinger/Dattorro plate reverb controls (`decay`, `diffusion`, `damp`, `modDepth`, `mix`) and returns `{ decay, diffusion, damp, modDepth, mix, stage, process }`. */
+export function usePlateReverb(opts?: UsePlateReverbOpts): PlateReverbHook {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const decay = scope.useParam({
+    id: "decay",
+    name: `${prefix}Decay`,
+    default: opts?.decay ?? 0.72,
+    min: 0,
+    max: 0.98,
+    step: 0.01,
+  });
+  const diffusion = scope.useParam({
+    id: "diffusion",
+    name: `${prefix}Diffusion`,
+    default: opts?.diffusion ?? 0.625,
+    min: 0,
+    max: 0.85,
+    step: 0.005,
+  });
+  const damp = scope.useParam({
+    id: "damp",
+    name: `${prefix}Damp`,
+    default: opts?.damp ?? 0.3,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const modDepth = scope.useParam({
+    id: "mod_depth",
+    name: `${prefix}Mod`,
+    default: opts?.modDepth ?? 0.5,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const mix = scope.useParam({
+    id: "mix",
+    name: `${prefix}Mix`,
+    default: opts?.mix ?? 0.35,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const stage = (input: SignalBus<2>): SignalBus<2> =>
+    plateReverb(decay.value, diffusion.value, damp.value, modDepth.value, mix.value)(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { decay, diffusion, damp, modDepth, mix, stage, process };
+}
+
+/** Options for `useEnsemble`. */
+export interface UseEnsembleOpts {
+  readonly id?: string;
+  readonly name?: string;
+  readonly scope?: ScopeHandle;
+  readonly depth?: number;
+  readonly rateScale?: number;
+  readonly mix?: number;
+}
+
+/** Return value of `useEnsemble`. */
+export interface EnsembleHook {
+  readonly depth: Param;
+  readonly rateScale: Param;
+  readonly mix: Param;
+  readonly stage: DspStage<2, 2>;
+  readonly process: DspProcessor<2, 2, StdMeterSignals>;
+}
+
+/** Declares three-phase string ensemble controls (`depth`, `rateScale`, `mix`) and returns `{ depth, rateScale, mix, stage, process }`. */
+export function useEnsemble(opts?: UseEnsembleOpts): EnsembleHook {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const depth = scope.useParam({
+    id: "depth",
+    name: `${prefix}Depth`,
+    default: opts?.depth ?? 0.6,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const rateScale = scope.useParam({
+    id: "rate_scale",
+    name: `${prefix}Rate`,
+    default: opts?.rateScale ?? 1,
+    min: 0.25,
+    max: 4,
+    step: 0.01,
+  });
+  const mix = scope.useParam({
+    id: "mix",
+    name: `${prefix}Mix`,
+    default: opts?.mix ?? 0.5,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const stage = (input: SignalBus<2>): SignalBus<2> =>
+    ensemble(depth.value, rateScale.value, mix.value)(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { depth, rateScale, mix, stage, process };
+}
+
+/** Options for `useGranular`. */
+export interface UseGranularOpts {
+  readonly id?: string;
+  readonly name?: string;
+  readonly scope?: ScopeHandle;
+  readonly position?: number;
+  readonly size?: number;
+  readonly density?: number;
+  readonly pitch?: number;
+  readonly texture?: number;
+  readonly spread?: number;
+  readonly freeze?: number;
+  readonly mix?: number;
+  readonly numGrains?: number;
+  readonly maxMs?: number;
+}
+
+/** Return value of `useGranular`. */
+export interface GranularHook {
+  readonly position: Param;
+  readonly size: Param;
+  readonly density: Param;
+  readonly pitch: Param;
+  readonly texture: Param;
+  readonly spread: Param;
+  readonly freeze: Param;
+  readonly mix: Param;
+  readonly stage: DspStage<2, 2>;
+  readonly process: DspProcessor<2, 2, StdMeterSignals>;
+}
+
+/** Declares stereo granular processor controls (`position`, `size`, `density`, `pitch`, `texture`, `spread`, `freeze`, `mix`) and returns `{ position, size, density, pitch, texture, spread, freeze, mix, stage, process }`. */
+export function useGranular(opts?: UseGranularOpts): GranularHook {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const numGrains = opts?.numGrains ?? 4;
+  const maxMs = opts?.maxMs ?? 1000;
+  const position = scope.useParam({
+    id: "position",
+    name: `${prefix}Position`,
+    default: opts?.position ?? 0.35,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const size = scope.useParam({
+    id: "size",
+    name: `${prefix}Size`,
+    default: opts?.size ?? 0.5,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const density = scope.useParam({
+    id: "density",
+    name: `${prefix}Density`,
+    default: opts?.density ?? 0.55,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const pitch = scope.useParam({
+    id: "pitch",
+    name: `${prefix}Pitch`,
+    unit: "st",
+    default: opts?.pitch ?? 0,
+    min: -24,
+    max: 24,
+    step: 0.1,
+  });
+  const texture = scope.useParam({
+    id: "texture",
+    name: `${prefix}Texture`,
+    default: opts?.texture ?? 0.5,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const spread = scope.useParam({
+    id: "spread",
+    name: `${prefix}Spread`,
+    default: opts?.spread ?? 0.5,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const freeze = scope.useParam({
+    id: "freeze",
+    name: `${prefix}Freeze`,
+    default: opts?.freeze ?? 0,
+    choices: ["Live", "Freeze"],
+  });
+  const mix = scope.useParam({
+    id: "mix",
+    name: `${prefix}Mix`,
+    default: opts?.mix ?? 0.5,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const stage = (input: SignalBus<2>): SignalBus<2> =>
+    granular({
+      position: position.value,
+      size: size.value,
+      density: density.value,
+      pitchSemitones: pitch.value,
+      texture: texture.value,
+      stereoSpread: spread.value,
+      freeze: freeze.value,
+      mix: mix.value,
+      numGrains,
+      maxMs,
+    })(input);
+  const process = (input: SignalBus<2>): DspOutput<2, StdMeterSignals> =>
+    makeMeterOutput(stage(input));
+  return { position, size, density, pitch, texture, spread, freeze, mix, stage, process };
+}
+
+/** Options for `useFunctionGenerator`. */
+export interface UseFunctionGeneratorOpts {
+  readonly id?: string;
+  readonly name?: string;
+  readonly scope?: ScopeHandle;
+  readonly rise?: number;
+  readonly fall?: number;
+  readonly shape?: number;
+  readonly mode?: number;
+}
+
+/** Return value of `useFunctionGenerator`. */
+export interface FunctionGeneratorHook {
+  readonly rise: Param;
+  readonly fall: Param;
+  readonly shape: Param;
+  readonly mode: Param;
+  readonly outputs: (trigger?: Signal) => SignalBus<3>;
+  readonly signal: (trigger?: Signal) => Signal;
+  readonly stage: DspStage<1, 3>;
+  readonly process: DspProcessor<1, 3, StdMeterSignals>;
+}
+
+/** Declares function generator controls (`rise`, `fall`, `shape`, `mode`) and returns `{ rise, fall, shape, mode, outputs, signal, stage, process }`. */
+export function useFunctionGenerator(opts?: UseFunctionGeneratorOpts): FunctionGeneratorHook {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const rise = scope.useParam({
+    id: "rise",
+    name: `${prefix}Rise`,
+    unit: "ms",
+    default: opts?.rise ?? 20,
+    min: 0.5,
+    max: 5000,
+    scale: "log",
+    center: 80,
+  });
+  const fall = scope.useParam({
+    id: "fall",
+    name: `${prefix}Fall`,
+    unit: "ms",
+    default: opts?.fall ?? 200,
+    min: 0.5,
+    max: 5000,
+    scale: "log",
+    center: 250,
+  });
+  const shape = scope.useParam({
+    id: "shape",
+    name: `${prefix}Shape`,
+    default: opts?.shape ?? 0.5,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const mode = scope.useParam({
+    id: "mode",
+    name: `${prefix}Mode`,
+    default: opts?.mode ?? 0,
+    choices: ["One-Shot", "Gated", "Loop"],
+  });
+  const outputs = (trigger: Signal = 0): SignalBus<3> =>
+    functionGenerator(rise.value, fall.value, shape.value, mode.value, trigger);
+  const signal = (trigger: Signal = 0): Signal => outputs(trigger)[0];
+  const stage = (input: SignalBus<1>): SignalBus<3> => outputs(input[0]);
+  const process = (input: SignalBus<1>): DspOutput<3, StdMeterSignals> => {
+    const out = stage(input);
+    const level = peakFollower(3, 80)(Math.abs(out[0]));
+    return {
+      output: out,
+      signals: {
+        level,
+        wave: ringBuffer(out[0], 256),
+      },
+    };
+  };
+  return { rise, fall, shape, mode, outputs, signal, stage, process };
+}
+
+// ---------------------------------------------------------------------------
+// Complete instrument hooks
+// ---------------------------------------------------------------------------
+
+/** Complete monophonic subtractive synthesizer hook with curated telemetry (`level`, `env`, `gate`, `freq`, `wave`). */
+export function useMonoSynth(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  waveform?: number;
+  cutoff?: number;
+  resonance?: number;
+  envAmount?: number;
+  attack?: number;
+  decay?: number;
+  sustain?: number;
+  release?: number;
+  gain?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const waveform = scope.useParam({
+    id: "waveform",
+    name: `${prefix}Wave`,
+    default: opts?.waveform ?? 0,
+    choices: ["Saw", "Pulse", "Tri", "Sine"],
+  });
+  const cutoff = scope.useParam({
+    id: "cutoff",
+    name: `${prefix}Cutoff`,
+    unit: "Hz",
+    default: opts?.cutoff ?? 1600,
+    min: 20,
+    max: 20000,
+    scale: "log",
+    center: 1000,
+  });
+  const resonance = scope.useParam({
+    id: "resonance",
+    name: `${prefix}Resonance`,
+    default: opts?.resonance ?? 0.25,
+    min: 0,
+    max: 0.95,
+    step: 0.01,
+  });
+  const envAmount = scope.useParam({
+    id: "env_amount",
+    name: `${prefix}Env Amt`,
+    default: opts?.envAmount ?? 2.5,
+    min: -4,
+    max: 5,
+    step: 0.05,
+  });
+  const attack = scope.useParam({
+    id: "attack",
+    name: `${prefix}Attack`,
+    unit: "ms",
+    default: opts?.attack ?? 8,
+    min: 0.5,
+    max: 2000,
+    scale: "log",
+    center: 40,
+  });
+  const decay = scope.useParam({
+    id: "decay",
+    name: `${prefix}Decay`,
+    unit: "ms",
+    default: opts?.decay ?? 180,
+    min: 1,
+    max: 4000,
+    scale: "log",
+    center: 200,
+  });
+  const sustain = scope.useParam({
+    id: "sustain",
+    name: `${prefix}Sustain`,
+    default: opts?.sustain ?? 0.65,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const release = scope.useParam({
+    id: "release",
+    name: `${prefix}Release`,
+    unit: "ms",
+    default: opts?.release ?? 220,
+    min: 1,
+    max: 6000,
+    scale: "log",
+    center: 250,
+  });
+  const gain = scope.useParam({
+    id: "gain",
+    name: `${prefix}Gain`,
+    unit: "dB",
+    default: opts?.gain ?? -3,
+    min: -36,
+    max: 12,
+    step: 0.1,
+  });
+
+  const withMod = (mod?: SynthMod): DspStage<0, 2> => (_input: SignalBus<0>): SignalBus<2> => {
+    const raw = monoSynth({
+      waveform: waveform.value,
+      cutoff: cutoff.value,
+      resonance: resonance.value,
+      envAmount: envAmount.value,
+      attackMs: attack.value,
+      decayMs: decay.value,
+      sustain: sustain.value,
+      releaseMs: release.value,
+      pitchOctaves: mod?.pitchOctaves ?? 0,
+      cutoffOctaves: mod?.cutoffOctaves ?? 0,
+    });
+    const g = dbToGain(clamp(safeNum(gain.value + (mod?.gainMod ?? 0), -3), -60, 24));
+    return bus(raw[0] * g, raw[1] * g);
+  };
+  const stage = (input: SignalBus<0>): SignalBus<2> => withMod()(input);
+  const process = (input: SignalBus<0>): DspOutput<2, MonoSynthSignals> => {
+    const output = stage(input);
+    const mono = (output[0] + output[1]) * 0.5;
+    const gate = midiGate();
+    const env = adsr(gate, attack.value, decay.value, sustain.value, release.value, midiTrigger());
+    const level = peakFollower(3, 80)(Math.max(Math.abs(output[0]), Math.abs(output[1])));
+    return {
+      output,
+      signals: {
+        level,
+        env,
+        gate,
+        freq: midiFreq(),
+        wave: ringBuffer(mono, 256),
+      },
+    };
+  };
+  return {
+    waveform,
+    cutoff,
+    resonance,
+    envAmount,
+    attack,
+    decay,
+    sustain,
+    release,
+    gain,
+    withMod,
+    stage,
+    process,
+  };
+}
+
+/** Complete polyphonic subtractive synthesizer hook (default `voices: 4`). */
+export function usePolySynth(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  voices?: number;
+  waveform?: number;
+  cutoff?: number;
+  resonance?: number;
+  envAmount?: number;
+  attack?: number;
+  decay?: number;
+  sustain?: number;
+  release?: number;
+  gain?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const voices = opts?.voices ?? 4;
+  const waveform = scope.useParam({
+    id: "waveform",
+    name: `${prefix}Wave`,
+    default: opts?.waveform ?? 0,
+    choices: ["Saw", "Pulse", "Tri", "Sine"],
+  });
+  const cutoff = scope.useParam({
+    id: "cutoff",
+    name: `${prefix}Cutoff`,
+    unit: "Hz",
+    default: opts?.cutoff ?? 1800,
+    min: 20,
+    max: 20000,
+    scale: "log",
+    center: 1000,
+  });
+  const resonance = scope.useParam({
+    id: "resonance",
+    name: `${prefix}Resonance`,
+    default: opts?.resonance ?? 0.2,
+    min: 0,
+    max: 0.95,
+    step: 0.01,
+  });
+  const envAmount = scope.useParam({
+    id: "env_amount",
+    name: `${prefix}Env Amt`,
+    default: opts?.envAmount ?? 2.0,
+    min: -4,
+    max: 5,
+    step: 0.05,
+  });
+  const attack = scope.useParam({
+    id: "attack",
+    name: `${prefix}Attack`,
+    unit: "ms",
+    default: opts?.attack ?? 10,
+    min: 0.5,
+    max: 2000,
+    scale: "log",
+    center: 40,
+  });
+  const decay = scope.useParam({
+    id: "decay",
+    name: `${prefix}Decay`,
+    unit: "ms",
+    default: opts?.decay ?? 220,
+    min: 1,
+    max: 4000,
+    scale: "log",
+    center: 200,
+  });
+  const sustain = scope.useParam({
+    id: "sustain",
+    name: `${prefix}Sustain`,
+    default: opts?.sustain ?? 0.65,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const release = scope.useParam({
+    id: "release",
+    name: `${prefix}Release`,
+    unit: "ms",
+    default: opts?.release ?? 300,
+    min: 1,
+    max: 6000,
+    scale: "log",
+    center: 300,
+  });
+  const gain = scope.useParam({
+    id: "gain",
+    name: `${prefix}Gain`,
+    unit: "dB",
+    default: opts?.gain ?? -3,
+    min: -36,
+    max: 12,
+    step: 0.1,
+  });
+
+  const withMod = (mod?: SynthMod): DspStage<0, 2> => (_input: SignalBus<0>): SignalBus<2> => {
+    const raw = polySynth(voices, {
+      waveform: waveform.value,
+      cutoff: cutoff.value,
+      resonance: resonance.value,
+      envAmount: envAmount.value,
+      attackMs: attack.value,
+      decayMs: decay.value,
+      sustain: sustain.value,
+      releaseMs: release.value,
+      pitchOctaves: mod?.pitchOctaves ?? 0,
+      cutoffOctaves: mod?.cutoffOctaves ?? 0,
+    });
+    const g = dbToGain(clamp(safeNum(gain.value + (mod?.gainMod ?? 0), -3), -60, 24));
+    return bus(raw[0] * g, raw[1] * g);
+  };
+  const stage = (input: SignalBus<0>): SignalBus<2> => withMod()(input);
+  const process = (input: SignalBus<0>): DspOutput<2, PolySynthSignals> =>
+    makeMeterOutput(stage(input));
+  return {
+    waveform,
+    cutoff,
+    resonance,
+    envAmount,
+    attack,
+    decay,
+    sustain,
+    release,
+    gain,
+    withMod,
+    stage,
+    process,
+  };
+}
+
+/** Complete polyphonic 2-operator FM synthesizer hook (default `voices: 4`). */
+export function useFmSynth(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  voices?: number;
+  ratio?: number;
+  index?: number;
+  attack?: number;
+  decay?: number;
+  sustain?: number;
+  release?: number;
+  gain?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const voices = opts?.voices ?? 4;
+  const ratio = scope.useParam({
+    id: "ratio",
+    name: `${prefix}Ratio`,
+    default: opts?.ratio ?? 2.0,
+    min: 0.25,
+    max: 12,
+    step: 0.25,
+  });
+  const index = scope.useParam({
+    id: "index",
+    name: `${prefix}FM Index`,
+    default: opts?.index ?? 3.0,
+    min: 0,
+    max: 12,
+    step: 0.05,
+  });
+  const attack = scope.useParam({
+    id: "attack",
+    name: `${prefix}Attack`,
+    unit: "ms",
+    default: opts?.attack ?? 5,
+    min: 0.5,
+    max: 2000,
+    scale: "log",
+    center: 30,
+  });
+  const decay = scope.useParam({
+    id: "decay",
+    name: `${prefix}Decay`,
+    unit: "ms",
+    default: opts?.decay ?? 260,
+    min: 1,
+    max: 4000,
+    scale: "log",
+    center: 250,
+  });
+  const sustain = scope.useParam({
+    id: "sustain",
+    name: `${prefix}Sustain`,
+    default: opts?.sustain ?? 0.5,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const release = scope.useParam({
+    id: "release",
+    name: `${prefix}Release`,
+    unit: "ms",
+    default: opts?.release ?? 320,
+    min: 1,
+    max: 6000,
+    scale: "log",
+    center: 300,
+  });
+  const gain = scope.useParam({
+    id: "gain",
+    name: `${prefix}Gain`,
+    unit: "dB",
+    default: opts?.gain ?? -3,
+    min: -36,
+    max: 12,
+    step: 0.1,
+  });
+
+  const withMod = (mod?: SynthMod): DspStage<0, 2> => (_input: SignalBus<0>): SignalBus<2> => {
+    const raw = fmSynth(voices, {
+      ratio: ratio.value,
+      index: index.value,
+      attackMs: attack.value,
+      decayMs: decay.value,
+      sustain: sustain.value,
+      releaseMs: release.value,
+      pitchOctaves: mod?.pitchOctaves ?? 0,
+    });
+    const g = dbToGain(clamp(safeNum(gain.value + (mod?.gainMod ?? 0), -3), -60, 24));
+    return bus(raw[0] * g, raw[1] * g);
+  };
+  const stage = (input: SignalBus<0>): SignalBus<2> => withMod()(input);
+  const process = (input: SignalBus<0>): DspOutput<2, PolySynthSignals> =>
+    makeMeterOutput(stage(input));
+  return { ratio, index, attack, decay, sustain, release, gain, withMod, stage, process };
+}
+
+/** Complete polyphonic Karplus-Strong plucked string synthesizer hook (default `voices: 4`). */
+export function usePluckSynth(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  voices?: number;
+  decay?: number;
+  brightness?: number;
+  gain?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const voices = opts?.voices ?? 4;
+  const decay = scope.useParam({
+    id: "decay",
+    name: `${prefix}Decay`,
+    default: opts?.decay ?? 0.75,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const brightness = scope.useParam({
+    id: "brightness",
+    name: `${prefix}Brightness`,
+    default: opts?.brightness ?? 0.7,
+    min: 0,
+    max: 1,
+    step: 0.01,
+  });
+  const gain = scope.useParam({
+    id: "gain",
+    name: `${prefix}Gain`,
+    unit: "dB",
+    default: opts?.gain ?? -3,
+    min: -36,
+    max: 12,
+    step: 0.1,
+  });
+
+  const stage = (_input: SignalBus<0>): SignalBus<2> => {
+    const raw = pluckSynth(voices, {
+      decay: decay.value,
+      brightness: brightness.value,
+    });
+    const g = dbToGain(clamp(safeNum(gain.value, -3), -60, 24));
+    return bus(raw[0] * g, raw[1] * g);
+  };
+  const process = (input: SignalBus<0>): DspOutput<2, PolySynthSignals> =>
+    makeMeterOutput(stage(input));
+  return { decay, brightness, gain, stage, process };
+}
+
+/** Complete GM-mapped functional drum synthesizer hook. */
+export function useDrumSynth(opts?: {
+  id?: string;
+  name?: string;
+  scope?: ScopeHandle;
+  kickPitch?: number;
+  kickDecay?: number;
+  snareTone?: number;
+  snareDecay?: number;
+  hatDecay?: number;
+  drive?: number;
+}) {
+  const scope = useScope(opts?.id, opts?.scope);
+  const prefix = opts?.name ? `${opts.name} ` : "";
+  const kickPitch = scope.useParam({
+    id: "kick_pitch",
+    name: `${prefix}Kick Pitch`,
+    unit: "Hz",
+    default: opts?.kickPitch ?? 52,
+    min: 30,
+    max: 110,
+    step: 1,
+  });
+  const kickDecay = scope.useParam({
+    id: "kick_decay",
+    name: `${prefix}Kick Decay`,
+    unit: "ms",
+    default: opts?.kickDecay ?? 260,
+    min: 40,
+    max: 1000,
+    step: 1,
+  });
+  const snareTone = scope.useParam({
+    id: "snare_tone",
+    name: `${prefix}Snare Tone`,
+    unit: "Hz",
+    default: opts?.snareTone ?? 190,
+    min: 100,
+    max: 400,
+    step: 1,
+  });
+  const snareDecay = scope.useParam({
+    id: "snare_decay",
+    name: `${prefix}Snare Decay`,
+    unit: "ms",
+    default: opts?.snareDecay ?? 170,
+    min: 30,
+    max: 800,
+    step: 1,
+  });
+  const hatDecay = scope.useParam({
+    id: "hat_decay",
+    name: `${prefix}Hat Decay`,
+    unit: "ms",
+    default: opts?.hatDecay ?? 65,
+    min: 15,
+    max: 500,
+    step: 1,
+  });
+  const drive = scope.useParam({
+    id: "drive",
+    name: `${prefix}Drive`,
+    default: opts?.drive ?? 1.1,
+    min: 0.5,
+    max: 4,
+    step: 0.05,
+  });
+
+  const stage = (_input: SignalBus<0>): SignalBus<2> =>
+    drumSynth({
+      kickPitch: kickPitch.value,
+      kickDecayMs: kickDecay.value,
+      snareTone: snareTone.value,
+      snareDecayMs: snareDecay.value,
+      hatDecayMs: hatDecay.value,
+      drive: drive.value,
+    });
+  const process = (input: SignalBus<0>): DspOutput<2, PolySynthSignals> =>
+    makeMeterOutput(stage(input));
+  return { kickPitch, kickDecay, snareTone, snareDecay, hatDecay, drive, stage, process };
+}

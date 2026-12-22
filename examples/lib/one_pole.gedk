@@ -1,0 +1,7 @@
+import { feedback, host } from "gedk/std";
+
+/** A one-pole lowpass filter. Each call keeps its own state. */
+export function onePole(x: Signal, cutoffHz: Signal): Signal {
+  const coef = 1 - Math.exp((-2 * Math.PI * cutoffHz) / host.sampleRate);
+  return feedback((prev: Signal): Signal => prev + coef * (x - prev));
+}

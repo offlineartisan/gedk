@@ -1,0 +1,27 @@
+[package]
+name = "gedk-fx-host"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Local VST3 and CLAP plug-in host engine for GEDK"
+
+[dependencies]
+libloading = "0.8"
+serde = { workspace = true }
+serde_json = { workspace = true }
+gedk-fx-audio = { path = "../gedk-fx-audio" }
+gedk-fx-spec = { workspace = true }
+
+[dev-dependencies]
+rtrb = "0.2"
+tempfile = "3"
+gedk-fx-compiler = { workspace = true }
+gedk-fx-plugin = { workspace = true }
+gedk-ysfx-host = { workspace = true }
+
+[[test]]
+name = "editor_attach"
+harness = false

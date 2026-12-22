@@ -1,0 +1,21 @@
+[package]
+name = "gedk-fx-plugin"
+description = "Builds native CLAP, LV2, Standalone, macOS AU v2, dynamic ABI, and library crates from gedk-fx effects"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+gedk-fx-compiler.workspace = true
+gedk-fx-plugin-runtime = { path = "../gedk-fx-plugin-runtime", default-features = false }
+
+[dev-dependencies]
+libloading = "0.7"
+serde_json = { workspace = true }
+tempfile = "3"
+gedk-fx-plugin-runtime = { path = "../gedk-fx-plugin-runtime", features = ["dynamic-abi-host"] }
+gedk-ysfx-host.workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "gedk-fx-compiler"
+description = "Pure-Rust compiler for the gedk language's functional DSP and MIDI subset targeting Rust and REAPER JSFX"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+gedk-fx-spec.workspace = true
+oxc_allocator.workspace = true
+oxc_ast.workspace = true
+oxc_ast_visit.workspace = true
+oxc_parser.workspace = true
+oxc_span.workspace = true
+oxc_syntax.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+gedk-ysfx-host.workspace = true

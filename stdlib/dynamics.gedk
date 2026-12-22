@@ -1,0 +1,306 @@
+/**
+ * Dynamics processing stages and envelope utilities: gain, feed-forward compressor,
+ * limiter, noise gate, vactrol envelope, low-pass gate, and 3-band envelope follower.
+ *
+ * Portions derived from Mutable Instruments `eurorack` (`streams/vactrol.cc`,
+ * `streams/resources/waveforms.py`, `streams/follower.cc`,
+ * `plaits/dsp/fx/low_pass_gate.h`). Copyright 2012-2021 Emilie Gillet, MIT License.
+ */
+
+import type { DspOutput, DspProcessor, DspStage } from "./combinators.gedk";
+import { svfOutputs } from "./filters.gedk";
+import {
+  clamp,
+  dbToGain,
+  gainToDb,
+  onePoleCoef,
+  safeDiv,
+  safeNum,
+  smooth,
+  tanhClip,
+} from "./math.gedk";
+
+/** Smoothed linear gain stage in decibels (`[-96, 36]` dB). */
+export function gainStage<N extends number>(gainDb: Signal = 0): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const g = smooth(dbToGain(clamp(safeNum(gainDb, 0), -96, 36)), 5);
+    return input.map((ch: Signal): Signal => safeNum(ch, 0) * g);
+  };
+}
+
+function compGainReductionDb(
+  detector: Signal,
+  thresholdDb: Signal,
+  ratio: Signal,
+  attackMs: Signal,
+  releaseMs: Signal,
+): Signal {
+  const thresh = clamp(safeNum(thresholdDb, -18), -96, 12);
+  const rat = clamp(safeNum(ratio, 4), 1, 100);
+  const atk = onePoleCoef(clamp(safeNum(attackMs, 10), 0.1, 5000));
+  const rel = onePoleCoef(clamp(safeNum(releaseMs, 120), 0.1, 5000));
+  const env = feedback((prev: Signal): Signal => {
+    const c = select(detector > prev, atk, rel);
+    return prev * c + detector * (1 - c);
+  });
+  const levelDb = gainToDb(env);
+  const over = Math.max(0, levelDb - thresh);
+  return over * (1 - 1 / rat);
+}
+
+/** Feed-forward stereo/multichannel peak compressor stage. */
+export function compressor<N extends 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 = 2>(
+  thresholdDb: Signal = -18,
+  ratio: Signal = 4,
+  attackMs: Signal = 10,
+  releaseMs: Signal = 120,
+  makeupDb: Signal = 0,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const makeup = dbToGain(clamp(safeNum(makeupDb, 0), -24, 36));
+    const peak = input.map((ch: Signal): Signal => Math.abs(safeNum(ch, 0))).sum().value();
+    const grDb = compGainReductionDb(peak, thresholdDb, ratio, attackMs, releaseMs);
+    const gain = dbToGain(-grDb) * makeup;
+    return input.map((ch: Signal): Signal => safeNum(ch, 0) * gain);
+  };
+}
+
+/**
+ * Stereo feed-forward compressor returning `{ output, signals: { grDb, level } }`.
+ * `grDb` is the positive gain reduction in dB (`>= 0`).
+ */
+export function compressorWithGr(
+  thresholdDb: Signal = -18,
+  ratio: Signal = 4,
+  attackMs: Signal = 10,
+  releaseMs: Signal = 120,
+  makeupDb: Signal = 0,
+): DspProcessor<2, 2, { readonly grDb: Signal; readonly level: Signal }> {
+  return (input: SignalBus<2>): DspOutput<2, { readonly grDb: Signal; readonly level: Signal }> => {
+    const makeup = dbToGain(clamp(safeNum(makeupDb, 0), -24, 36));
+    const inL = safeNum(input[0], 0);
+    const inR = safeNum(input[1], 0);
+    const det = Math.max(Math.abs(inL), Math.abs(inR));
+    const grDb = compGainReductionDb(det, thresholdDb, ratio, attackMs, releaseMs);
+    const gain = dbToGain(-grDb) * makeup;
+    const outL = inL * gain;
+    const outR = inR * gain;
+    const outPeak = Math.max(Math.abs(outL), Math.abs(outR));
+    const rel = onePoleCoef(80);
+    const level = feedback((prev: Signal): Signal =>
+      select(outPeak > prev, outPeak, prev * rel + outPeak * (1 - rel)),
+    );
+    return {
+      output: bus(outL, outR),
+      signals: { grDb, level },
+    };
+  };
+}
+
+/** Peak brickwall safety limiter stage (`ceilingDb` in `[-24, 0]`, `releaseMs` in `[1, 5000]`). */
+export function limiter<N extends 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 = 2>(
+  ceilingDb: Signal = -0.3,
+  releaseMs: Signal = 50,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const ceil = dbToGain(clamp(safeNum(ceilingDb, -0.3), -24, 0));
+    const rel = onePoleCoef(clamp(safeNum(releaseMs, 50), 1, 5000));
+    const det = input.map((ch: Signal): Signal => Math.abs(safeNum(ch, 0))).sum().value();
+    const peakEnv = feedback((prev: Signal): Signal =>
+      select(det > prev, det, prev * rel + det * (1 - rel)),
+    );
+    const g = select(peakEnv > ceil, ceil / Math.max(peakEnv, 1e-7), 1);
+    return input.map((ch: Signal): Signal => {
+      const scaled = safeNum(ch, 0) * g;
+      return tanhClip(scaled / Math.max(ceil, 1e-4)) * ceil;
+    });
+  };
+}
+
+/** Downward noise gate stage (`thresholdDb` in `[-96, 0]`, `floorDb` in `[-96, 0]`). */
+export function gate<N extends 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 = 2>(
+  thresholdDb: Signal = -40,
+  attackMs: Signal = 2,
+  releaseMs: Signal = 80,
+  floorDb: Signal = -60,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const thresh = dbToGain(clamp(safeNum(thresholdDb, -40), -96, 0));
+    const floorGain = dbToGain(clamp(safeNum(floorDb, -60), -96, 0));
+    const atk = onePoleCoef(clamp(safeNum(attackMs, 2), 0.1, 5000));
+    const rel = onePoleCoef(clamp(safeNum(releaseMs, 80), 0.1, 5000));
+    const det = input.map((ch: Signal): Signal => Math.abs(safeNum(ch, 0))).sum().value();
+    const target = select(det >= thresh, 1, floorGain);
+    const g = feedback((prev: Signal): Signal => {
+      const c = select(target > prev, atk, rel);
+      return prev * c + target * (1 - c);
+    });
+    return input.map((ch: Signal): Signal => safeNum(ch, 0) * g);
+  };
+}
+
+const GOMPERTZ_G0 = Math.exp(-10);
+const GOMPERTZ_MIN = GOMPERTZ_G0 + 0.1 * Math.pow(GOMPERTZ_G0, 0.05);
+const GOMPERTZ_G1 = Math.exp(-10 * Math.exp(-13));
+const GOMPERTZ_SPAN = GOMPERTZ_G1 + 0.1 * Math.pow(GOMPERTZ_G1, 0.05) - GOMPERTZ_MIN;
+
+function gompertzCurve(x: Signal): Signal {
+  const t = clamp(safeNum(x, 0), 0, 1);
+  const g = Math.exp(-10 * Math.exp(-13 * t));
+  const v = g + 0.1 * Math.pow(g, 0.05);
+  return clamp((v - GOMPERTZ_MIN) / GOMPERTZ_SPAN, 0, 1);
+}
+
+/**
+ * History-dependent vactrol photocell envelope returning a linear gain in `[0, 1]`.
+ *
+ * Models asymmetric rise/fall dynamics, slow photocell sensitization (`memory in [0, 1]`),
+ * transient overshoot, and the normalized Gompertz saturation curve reaching exact `0.0` at rest.
+ */
+export function vactrol(
+  control: Signal,
+  attackMs: Signal = 15,
+  releaseMs: Signal = 250,
+  memory: Signal = 0.5,
+): Signal {
+  const excite = clamp(safeNum(control, 0), 0, 1);
+  const atkMs = clamp(safeNum(attackMs, 15), 0.5, 5000);
+  const relMs = clamp(safeNum(releaseMs, 250), 1, 10000);
+  const mem = clamp(safeNum(memory, 0.5), 0, 1);
+
+  const atkStep = 1 - onePoleCoef(atkMs);
+  const fastAtkStep = 1 - onePoleCoef(Math.max(0.5, atkMs * 0.1));
+  const relStep = 1 - onePoleCoef(relMs);
+  const fastRelStep = 1 - onePoleCoef(Math.max(0.5, relMs * 0.1));
+  const exciteAtkStep = 1 - onePoleCoef(0.5);
+  const exciteRelStep = Math.min(1, 2 * relStep);
+  const memRiseStep = 1 - onePoleCoef(1000);
+  const memFallStep = 1 - onePoleCoef(60000);
+  const s3Step = 1 - onePoleCoef(1);
+
+  const states = feedback<6>((prev: SignalBus<6>): SignalBus<6> => {
+    const s0 = prev[0];
+    const s1 = prev[1];
+    const s2 = prev[2];
+    const s3 = prev[3];
+    const held = prev[4];
+
+    const exErr = excite - held;
+    const exCoef = select(exErr > 0, exciteAtkStep, exciteRelStep);
+    const nextHeld = held + exErr * exCoef;
+    const target = nextHeld;
+    const nextS3 = s3 + (target - s3) * s3Step;
+
+    const err = target - s0;
+    const riseCoef = select(
+      s1 > 0,
+      Math.min(1, atkStep * (1 + 4 * mem * (1 - s2))),
+      fastAtkStep,
+    );
+    const fallCoef = select(s1 < 0, relStep / (1 + mem * s2), fastRelStep);
+    const coef = select(err > 0, riseCoef, fallCoef);
+
+    const nextS0 = clamp(s0 + err * coef, 0, 1);
+    const nextS1 = clamp(s1 + (err - s1) * coef, -1, 1);
+
+    const sens = clamp(8 * nextS0, 0, 1);
+    const memErr = sens - s2;
+    const memCoef = select(memErr > 0, memRiseStep, memFallStep);
+    const nextS2 = clamp(s2 + memErr * memCoef, 0, 1);
+
+    const idx = clamp(nextS0 + 0.5 * nextS3 * nextS1, 0, 1);
+    return bus(nextS0, nextS1, nextS2, nextS3, nextHeld, gompertzCurve(idx));
+  });
+
+  return states[5];
+}
+
+/**
+ * Low-pass gate stage where a single `control` signal (`[0, 1]`, e.g. from `vactrol`)
+ * drives both linear amplitude and log-swept ZDF lowpass cutoff (`40 Hz` to `cutoffMaxHz`),
+ * with optional unfiltered high-frequency bleed (`hfBleed in [0, 1]`).
+ */
+export function lowPassGate<N extends number = 2>(
+  control: Signal,
+  cutoffMaxHz: Signal = 12000,
+  res: Signal = 0,
+  hfBleed: Signal = 0.1,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+    const ctrl = clamp(safeNum(control, 0), 0, 1);
+    const maxHz = clamp(safeNum(cutoffMaxHz, 12000), 40, sr * 0.45);
+    const minHz = Math.min(40, maxHz);
+    const cutoffHz = minHz * Math.pow(maxHz / minHz, ctrl);
+    const r = clamp(safeNum(res, 0), 0, 0.95);
+    const bleed = clamp(safeNum(hfBleed, 0.1), 0, 1);
+
+    return input.map((ch: Signal): Signal => {
+      const scaled = safeNum(ch, 0) * ctrl;
+      const lp = svfOutputs(scaled, cutoffHz, r, false)[0];
+      return lp + (scaled - lp) * bleed;
+    });
+  };
+}
+
+function followerBandEnergy(
+  bandSig: Signal,
+  atkStep: Signal,
+  relStep: Signal,
+): Signal {
+  const energy = bandSig * bandSig;
+  const states = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const e2 = prev[0];
+    const e1 = prev[1];
+    const held = prev[2];
+    const env = prev[3];
+
+    const isPeak = e2 <= e1 && e1 >= energy;
+    const isRising = e2 < e1 && e1 < energy && energy > held;
+    const nextHeld = select(isPeak, e1, select(isRising, energy, held));
+
+    const c = select(nextHeld > env, atkStep, relStep);
+    const nextEnv = Math.max(0, env + (nextHeld - env) * c);
+    return bus(e1, energy, nextHeld, nextEnv);
+  });
+  return states[3];
+}
+
+/**
+ * Three-band peak-riding envelope follower returning `(x: Signal) => SignalBus<4>`
+ * emitting `[low, mid, high, centroid]`.
+ *
+ * Splits `x` with Butterworth ZDF SVF crossovers at `110 Hz` and `1175 Hz`, tracks
+ * per-band amplitude envelopes, and computes a normalized spectral centroid in `[0, 1]`.
+ */
+export function bandFollower(
+  attackMs: Signal = 5,
+  releaseMs: Signal = 80,
+): (x: Signal) => SignalBus<4> {
+  const bwRes = 1 - Math.SQRT1_2;
+  return (x: Signal): SignalBus<4> => {
+    const inp = safeNum(x, 0);
+    const atkStep = 1 - onePoleCoef(clamp(safeNum(attackMs, 5), 0.5, 5000));
+    const relStep = 1 - onePoleCoef(clamp(safeNum(releaseMs, 80), 1, 10000));
+    const centStep = 1 - onePoleCoef(15);
+
+    const split1 = svfOutputs(inp, 110, bwRes, false);
+    const lowBand = split1[0];
+    const rest = split1[2];
+    const split2 = svfOutputs(rest, 1175, bwRes, false);
+    const midBand = split2[0];
+    const highBand = split2[2];
+
+    const eLow = followerBandEnergy(lowBand, atkStep, relStep);
+    const eMid = followerBandEnergy(midBand, atkStep, relStep);
+    const eHigh = followerBandEnergy(highBand, atkStep, relStep);
+
+    const totalEnergy = eLow + eMid + eHigh;
+    const rawCentroid = clamp(safeDiv(0.5 * eMid + eHigh, totalEnergy, 0, 1e-12), 0, 1);
+    const centroid = feedback((prev: Signal): Signal =>
+      select(totalEnergy > 1e-6, prev + (rawCentroid - prev) * centStep, prev),
+    );
+
+    return bus(Math.sqrt(eLow), Math.sqrt(eMid), Math.sqrt(eHigh), clamp(centroid, 0, 1));
+  };
+}

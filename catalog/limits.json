@@ -1,0 +1,112 @@
+{
+  "constants": {
+    "sourceExtension": ".gedk",
+    "storySuffix": ".stories.gedk",
+    "indexFileName": "index.gedk",
+    "declarationsFileName": "gedk.d.ts",
+    "buildMapFileName": "gedk.map",
+    "repoPrefix": "@repo/",
+    "maxSignalBusChannels": 64,
+    "maxMidiVoices": 16,
+    "maxMidiFanout": 8,
+    "maxSysexBytes": 512,
+    "maxMidiEventsPerBlock": 1024,
+    "fftMinSize": 64,
+    "fftMaxSize": 8192,
+    "fftDefaultFloorDb": -120.0,
+    "maxPersistedStateKeyBytes": 4096,
+    "maxScopeSegmentLen": 64,
+    "scopeSegmentPattern": "^[a-zA-Z0-9_-]+$",
+    "drawContextMaxClipDepth": 4,
+    "vst3ReservedParamIdStart": 2147481568,
+    "vst3ReservedParamIdEnd": 2147483648,
+    "crossTargetTolerance": 1e-09,
+    "defaultRefreshHz": 30,
+    "pluginGridSmHeight": 168,
+    "pluginGridSmColWidth": 48,
+    "pluginGridLgMinWidth": 840,
+    "pluginGridLgMinHeight": 480
+  },
+  "testVectors": {
+    "scopeSegments": [
+      {
+        "input": "gain",
+        "valid": true
+      },
+      {
+        "input": "cutoff_Hz-1",
+        "valid": true
+      },
+      {
+        "input": "",
+        "valid": false
+      },
+      {
+        "input": "left.cutoff",
+        "valid": false
+      },
+      {
+        "input": "bad space",
+        "valid": false
+      },
+      {
+        "input": "a/b",
+        "valid": false
+      }
+    ],
+    "slugs": [
+      {
+        "input": "Gain",
+        "expected": "gain"
+      },
+      {
+        "input": "Cutoff (Hz)",
+        "expected": "cutoff_hz"
+      },
+      {
+        "input": "  Mix %  ",
+        "expected": "mix"
+      },
+      {
+        "input": "Low-Pass / Q #1",
+        "expected": "low_pass_q_1"
+      },
+      {
+        "input": "!!!",
+        "expected": null
+      }
+    ],
+    "wireIdHashes": [
+      {
+        "id": "gain",
+        "hash": 3165055
+      },
+      {
+        "id": "cutoff",
+        "hash": 798419949
+      },
+      {
+        "id": "left.eq.cutoff",
+        "hash": 1530397256
+      },
+      {
+        "id": "",
+        "hash": 0
+      }
+    ],
+    "paramGroups": [
+      {
+        "id": "gain",
+        "group": ""
+      },
+      {
+        "id": "left.cutoff",
+        "group": "left"
+      },
+      {
+        "id": "left.eq.cutoff",
+        "group": "left/eq"
+      }
+    ]
+  }
+}

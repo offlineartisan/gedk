@@ -1,0 +1,275 @@
+/**
+ * Numeric safety, unit conversions, waveshaping, and scalar signal utilities.
+ *
+ * Pure stateless helpers (`safeNum`, `safeDiv`, `clamp`, `wrap`, `lerp`,
+ * `smoothStep`, `hermite`, `dbToGain`, `gainToDb`, `midiToHz`, `hzToMidi`,
+ * `msToSamples`, `secToSamples`, `onePoleCoef`, `rateScaledCoef`, `tanhClip`,
+ * `crossfade`) work in both functional DSP and imperative hooks.
+ *
+ * `hermite` and `smoothStep` include algorithms derived from Mutable Instruments
+ * `stmlib` (`stmlib/dsp/dsp.h`), Copyright 2012-2021 Emilie Gillet, MIT License.
+ */
+
+/** Returns `x` when finite and within `(-1e30, 1e30)`, otherwise `fallback`. */
+export function safeNum(x: Signal, fallback: Signal): Signal {
+  return x > -1e30 && x < 1e30 ? x : fallback;
+}
+
+/** Clamps `x` to `[lo, hi]`, guarding non-finite inputs to `lo`. */
+export function clamp(x: Signal, lo: Signal, hi: Signal): Signal {
+  const v = safeNum(x, lo);
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Linearly interpolates between `a` and `b` by `t`. */
+export function lerp(a: Signal, b: Signal, t: Signal): Signal {
+  return a + (b - a) * safeNum(t, 0);
+}
+
+/** Converts decibels (`[-144, 60]`) to linear amplitude gain. */
+export function dbToGain(db: Signal): Signal {
+  const d = clamp(safeNum(db, 0), -144, 60);
+  return Math.pow(10, d * 0.05);
+}
+
+/** Converts linear amplitude gain to decibels (floored at `-140 dB`). */
+export function gainToDb(gain: Signal): Signal {
+  const a = Math.abs(safeNum(gain, 0));
+  return 20 * Math.log10(a > 1e-7 ? a : 1e-7);
+}
+
+/** Converts MIDI note number (`69 = A4 = 440 Hz`) to frequency in Hz. */
+export function midiToHz(note: Signal): Signal {
+  const n = clamp(safeNum(note, 69), -24, 152);
+  return 440 * Math.pow(2, (n - 69) / 12);
+}
+
+/** Converts frequency in Hz to MIDI note number (`440 Hz = 69`). */
+export function hzToMidi(hz: Signal): Signal {
+  const f = clamp(safeNum(hz, 440), 1, 192000);
+  return 69 + 12 * (Math.log(f / 440) / Math.LN2);
+}
+
+/** Converts milliseconds to samples using the current sample rate. */
+export function msToSamples(ms: Signal): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  return clamp(safeNum(ms, 0), 0, 60000) * 0.001 * sr;
+}
+
+/** Converts seconds to samples using the current sample rate. */
+export function secToSamples(sec: Signal): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  return clamp(safeNum(sec, 0), 0, 60) * sr;
+}
+
+/** One-pole exponential smoothing coefficient for time constant `ms`. */
+export function onePoleCoef(ms: Signal): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const t = clamp(safeNum(ms, 10), 0.05, 60000);
+  return Math.exp(-1000 / (t * sr));
+}
+
+/** Overflow-free, NaN-safe hyperbolic tangent soft clipper. */
+export function tanhClip(x: Signal): Signal {
+  const c = clamp(safeNum(x, 0), -20, 20);
+  const e = Math.exp(-2 * Math.abs(c));
+  return (Math.sign(c) * (1 - e)) / (1 + e);
+}
+
+/** Linear crossfade between `a` (at `mix = 0`) and `b` (at `mix = 1`). */
+export function crossfade(a: Signal, b: Signal, mix: Signal): Signal {
+  const m = clamp(safeNum(mix, 0), 0, 1);
+  return a * (1 - m) + b * m;
+}
+
+/** Exponential one-pole parameter smoother with time constant `ms` (functional DSP). */
+export function smooth(x: Signal, ms: Signal = 5): Signal {
+  const c = onePoleCoef(ms);
+  const target = safeNum(x, 0);
+  return feedback((prev: Signal): Signal => prev * c + target * (1 - c));
+}
+
+/** First-order highpass DC blocker for a scalar signal (functional DSP). */
+export function dcBlock(x: Signal, cutoffHz: Signal = 20): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const fc = clamp(safeNum(cutoffHz, 20), 1, sr * 0.25);
+  const r = clamp(1 - (2 * Math.PI * fc) / sr, 0.5, 0.9999);
+  const inp = safeNum(x, 0);
+  const prevIn = z1(inp);
+  return feedback((prevOut: Signal): Signal => inp - prevIn + r * prevOut);
+}
+
+/**
+ * Linear slew limiter with independent rise and fall rates in units/second (functional DSP).
+ *
+ * Unlike exponential `smooth`, `slew` reaches `x` exactly once within one step.
+ * `fallPerSec` defaults to `risePerSec`.
+ */
+export function slew(
+  x: Signal,
+  risePerSec: Signal,
+  fallPerSec: Signal = risePerSec,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const target = safeNum(x, 0);
+  const maxRise = clamp(safeNum(risePerSec, 0), 0, 1e12) / sr;
+  const maxFall = clamp(safeNum(fallPerSec, 0), 0, 1e12) / sr;
+  return feedback((prev: Signal): Signal => {
+    const err = target - prev;
+    return select(
+      err > maxRise,
+      prev + maxRise,
+      select(err < -maxFall, prev - maxFall, target),
+    );
+  });
+}
+
+/** Cubic Hermite smoothstep clamped to `[0, 1]`: `t * t * (3 - 2 * t)`. */
+export function smoothStep(x: Signal): Signal {
+  const t = clamp(safeNum(x, 0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+/**
+ * Four-point Catmull-Rom / cubic Hermite interpolation between `y0` (`t = 0`)
+ * and `y1` (`t = 1`) using neighbor samples `ym1` and `y2`.
+ */
+export function hermite(
+  ym1: Signal,
+  y0: Signal,
+  y1: Signal,
+  y2: Signal,
+  t: Signal,
+): Signal {
+  const xm1 = safeNum(ym1, 0);
+  const x0 = safeNum(y0, 0);
+  const x1 = safeNum(y1, 0);
+  const x2 = safeNum(y2, 0);
+  const f = clamp(safeNum(t, 0), 0, 1);
+  const c = (x1 - xm1) * 0.5;
+  const v = x0 - x1;
+  const w = c + v;
+  const a = w + v + (x2 - x0) * 0.5;
+  const bNeg = w + a;
+  return ((a * f - bNeg) * f + c) * f + x0;
+}
+
+/**
+ * Floored modulo wrapping `x` into `[lo, hi)` (defaults `lo = 0`, `hi = 1`).
+ *
+ * Returns `lo` safely when `lo >= hi` or inputs are non-finite.
+ */
+export function wrap(x: Signal, lo: Signal = 0, hi: Signal = 1): Signal {
+  const v = safeNum(x, 0);
+  const low = safeNum(lo, 0);
+  const high = safeNum(hi, 1);
+  const span = high - low;
+  const valid = span > 1e-12;
+  const safeSpan = valid ? span : 1;
+  const shifted = v - low;
+  const wrapped = shifted - safeSpan * Math.floor(shifted / safeSpan);
+  const clean = wrapped >= safeSpan || wrapped < 0 ? 0 : wrapped;
+  return valid ? low + clean : low;
+}
+
+/**
+ * Finite division `num / denom` returning `fallback` when `|denom| < eps`
+ * or either operand is non-finite.
+ */
+export function safeDiv(
+  num: Signal,
+  denom: Signal,
+  fallback: Signal = 0,
+  eps: Signal = 1e-12,
+): Signal {
+  const fb = safeNum(fallback, 0);
+  const numOk = num > -1e30 && 1e30 > num;
+  const denOk = denom > -1e30 && 1e30 > denom;
+  const e = Math.max(Math.abs(safeNum(eps, 1e-12)), 1e-12);
+  const d = safeNum(denom, 0);
+  const safeD = Math.abs(d) >= e ? d : 1;
+  const q = safeNum(num, 0) / safeD;
+  return numOk && denOk && Math.abs(d) >= e ? safeNum(q, fb) : fb;
+}
+
+/**
+ * Rescales a one-pole step coefficient `coefAtRef` in `[0, 1]` (for `y += c * (x - y)`)
+ * tuned at `refRateHz` to `host.sampleRate` via `1 - (1 - c)^(refRateHz / sr)`.
+ */
+export function rateScaledCoef(coefAtRef: Signal, refRateHz: Signal): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const c = clamp(safeNum(coefAtRef, 0), 0, 1);
+  const ref = clamp(safeNum(refRateHz, 48000), 1, 384000);
+  return c >= 1 ? 1 : 1 - Math.pow(1 - c, ref / sr);
+}
+
+/**
+ * Converts Eurorack 1 V/oct pitch control voltage to frequency in Hz.
+ * Default reference is `0 V = C4 = 261.6255653005986 Hz` (MIDI note 60).
+ */
+export function vOctToHz(
+  voct: Signal,
+  baseHz: Signal = 261.6255653005986,
+): Signal {
+  const v = clamp(safeNum(voct, 0), -10, 10);
+  const f0 = clamp(safeNum(baseHz, 261.6255653005986), 1, 48000);
+  return f0 * Math.pow(2, v);
+}
+
+/**
+ * Converts frequency in Hz to Eurorack 1 V/oct pitch control voltage.
+ * Default reference is `0 V = C4 = 261.6255653005986 Hz` (MIDI note 60).
+ */
+export function hzToVOct(
+  hz: Signal,
+  baseHz: Signal = 261.6255653005986,
+): Signal {
+  const f = clamp(safeNum(hz, 261.6255653005986), 0.1, 192000);
+  const f0 = clamp(safeNum(baseHz, 261.6255653005986), 1, 48000);
+  return Math.log(f / f0) / Math.LN2;
+}
+
+/**
+ * Bipolar attenuverter scaling `x` by `amount` clamped to `[-1, 1]` and adding optional `offset`.
+ */
+export function attenuverter(
+  x: Signal,
+  amount: Signal = 1,
+  offset: Signal = 0,
+): Signal {
+  return safeNum(x, 0) * clamp(safeNum(amount, 1), -1, 1) + safeNum(offset, 0);
+}
+
+/**
+ * Eurorack slew limiter with independent `riseSec` and `fallSec` times (seconds for a 10 V span)
+ * and continuous `shape` (`0` = linear, `1` = exponential).
+ */
+export function slewLimiter(
+  x: Signal,
+  riseSec: Signal = 0.01,
+  fallSec: Signal = riseSec,
+  shape: Signal = 0,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const target = safeNum(x, 0);
+  const rSec = clamp(safeNum(riseSec, 0.01), 0, 60);
+  const fSec = clamp(safeNum(fallSec, 0.01), 0, 60);
+  const sh = clamp(safeNum(shape, 0), 0, 1);
+
+  const linRise = select(rSec > 1e-6, 10 / (rSec * sr), 1e9);
+  const linFall = select(fSec > 1e-6, 10 / (fSec * sr), 1e9);
+  const expRise = select(rSec > 1e-6, 1 - Math.exp(-5 / (rSec * sr)), 1);
+  const expFall = select(fSec > 1e-6, 1 - Math.exp(-5 / (fSec * sr)), 1);
+
+  return feedback((prev: Signal): Signal => {
+    const err = target - prev;
+    const linNext = select(
+      err > linRise,
+      prev + linRise,
+      select(err < -linFall, prev - linFall, target),
+    );
+    const expCoef = select(err >= 0, expRise, expFall);
+    const expNext = prev + err * expCoef;
+    return linNext + (expNext - linNext) * sh;
+  });
+}

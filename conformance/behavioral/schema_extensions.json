@@ -1,0 +1,153 @@
+{
+  "cases": [
+    {
+      "id": "schema-ext-stimulus-properties-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nfunction MultiStimProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<3> => bus(input[0], input[0], input[1]));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<MultiStimProbe name=\"MultiStimProbe\" inputs={[\"L\", \"R\"]} outputs={[\"S1\", \"S2\", \"N\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "stimulus": {
+        "durationMs": 20.0,
+        "channels": [
+          { "kind": "sine", "freqHz": 1000.0, "amplitude": 0.8 },
+          { "kind": "noise", "seed": 42, "amplitude": 0.5 }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.801,
+          "rms": { "min": 0.55, "max": 0.58 },
+          "dcAbsMax": 0.01
+        },
+        {
+          "allFinite": true,
+          "matchesChannel": { "channel": 0, "tolerance": 1e-12 }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.501,
+          "rms": { "min": 0.24, "max": 0.34 },
+          "dcAbsMax": 0.08
+        }
+      ],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "schema-ext-zero-input-fundamental-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, sineOsc, useDsp } from \"gedk/std\";\nfunction ZeroInOsc() {\n  useDsp((): SignalBus<1> => bus(sineOsc(440)));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<ZeroInOsc name=\"ZeroInOsc\" inputs={[]} outputs={[\"Out\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "stimulus": {
+        "durationMs": 50.0,
+        "channels": []
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": { "min": 0.68, "max": 0.73 },
+          "dcAbsMax": 0.02,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 5.0,
+            "skipMs": 2.0
+          }
+        }
+      ],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "schema-ext-impulse-silent-after-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, decayEnv, useDsp } from \"gedk/std\";\nfunction DecayProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<1> => input.map((x) => decayEnv(x, 10)));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<DecayProbe name=\"DecayProbe\" inputs={[\"Trig\"]} outputs={[\"Env\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "stimulus": {
+        "durationMs": 40.0,
+        "channels": [
+          { "kind": "impulse", "amplitude": 1.0, "offset": 0 }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": { "min": 0.1, "startFrame": 0, "endFrame": 100 },
+          "silentAfter": { "ms": 25.0, "threshold": 1e-4 }
+        }
+      ],
+      "tolerance": 1e-6
+    },
+    {
+      "id": "schema-ext-step-and-rms-window",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nfunction StepSilenceProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<2> => input);\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<StepSilenceProbe name=\"StepSilenceProbe\" inputs={[\"A\", \"B\"]} outputs={[\"A\", \"B\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "stimulus": {
+        "frames": 96,
+        "channels": [
+          { "kind": "step", "amplitude": 0.5, "offset": 32 },
+          { "kind": "silence" }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.501,
+          "rms": { "min": 0.499, "max": 0.501, "startFrame": 32, "endFrame": 96 }
+        },
+        {
+          "allFinite": true,
+          "silentAfter": { "frame": 0, "threshold": 0.0 }
+        }
+      ],
+      "tolerance": 1e-9
+    },
+    {
+      "id": "schema-ext-param-script-adversarial",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { clamp, createPlugin, safeNum, useDsp, useParam } from \"gedk/std\";\nfunction SafeGain() {\n  const gain = useParam({ id: \"gain\", name: \"Gain\", default: 1, min: 0, max: 2, step: 0.01 });\n  useDsp((input: SignalBus<1>, p: { gain: Signal }): SignalBus<1> =>\n    input.map((x) => x * clamp(safeNum(p.gain, 1), 0, 2)),\n    { gain },\n  );\n  return <Box width={100} height={80}><Knob param={gain} /></Box>;\n}\nexport default createPlugin(<SafeGain name=\"SafeGain\" inputs={[\"In\"]} outputs={[\"Out\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [44100.0, 48000.0, 96000.0, 192000.0],
+      "params": { "gain": "NaN" },
+      "paramScript": [
+        { "frame": 0, "param": "gain", "value": "NaN" },
+        { "frame": 64, "param": "gain", "value": "Infinity" },
+        { "frame": 128, "param": "gain", "value": "-Infinity" },
+        { "frame": 192, "param": "gain", "value": -1e9 },
+        { "frame": 256, "param": "gain", "value": 1e9 }
+      ],
+      "stimulus": {
+        "frames": 320,
+        "channels": [
+          { "kind": "step", "amplitude": 0.5, "offset": 0 }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": { "min": 0.591, "max": 0.592 }
+        }
+      ],
+      "tolerance": 1e-6
+    }
+  ]
+}

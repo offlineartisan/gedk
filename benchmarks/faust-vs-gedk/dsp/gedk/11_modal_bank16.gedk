@@ -1,0 +1,64 @@
+// 11: 16-mode parallel ZDF bandpass modal resonator bank.
+import { bus, createPlugin, feedback, host, useDsp, useParam } from "gedk/std";
+
+function modalModeBp(x: Signal, freqNorm: Signal, q: Signal): Signal {
+  const f = Math.min(Math.max(freqNorm, 0.0005), 0.45);
+  const g = Math.tan(Math.PI * f);
+  const r = 1 / q;
+  const h = 1 / (1 + r * g + g * g);
+  const st = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+    const ic1 = prev[0];
+    const ic2 = prev[1];
+    const hp = (x - (r + g) * ic1 - ic2) * h;
+    const bp = g * hp + ic1;
+    const nextIc1 = g * hp + bp;
+    const lp = g * bp + ic2;
+    const nextIc2 = g * bp + lp;
+    return bus(nextIc1, nextIc2, bp);
+  });
+  return st[2];
+}
+
+function sumModes(
+  exc: Signal,
+  f0: Signal,
+  damping: Signal,
+  stretch: Signal,
+  idx: number,
+  count: number,
+  oddAcc: Signal,
+  evenAcc: Signal,
+): SignalBus<2> {
+  if (idx >= count) {
+    return bus(oddAcc, evenAcc);
+  }
+  const fNorm = f0 * (idx + 1) * (1 + stretch * idx);
+  const q = 20 + (damping * 400) / (1 + 0.15 * idx);
+  const bp = modalModeBp(exc, fNorm, q);
+  const nextOdd = idx % 2 === 0 ? oddAcc + bp : oddAcc;
+  const nextEven = idx % 2 === 0 ? evenAcc : evenAcc + bp;
+  return sumModes(exc, f0, damping, stretch, idx + 1, count, nextOdd, nextEven);
+}
+
+function ModalBank16() {
+  const baseFreq = useParam({ id: "baseFreq", name: "Base Freq (Hz)", default: 220, min: 40, max: 1200, scale: "log" });
+  const damping = useParam({ id: "damping", name: "Damping", default: 0.7, min: 0.05, max: 0.99, step: 0.01 });
+  const stretch = useParam({ id: "stretch", name: "Stretch", default: 0.02, min: 0.0, max: 0.15, step: 0.002 });
+
+  useDsp(
+    (input: SignalBus<2>, p: { baseFreq: Signal; damping: Signal; stretch: Signal }): SignalBus<2> => {
+      const exc = 0.25 * (input[0] + input[1]);
+      const f0 = p.baseFreq / host.sampleRate;
+      const sums = sumModes(exc, f0, p.damping, p.stretch, 0, 16, 0, 0);
+      return bus(0.25 * sums[0], 0.25 * sums[1]);
+    },
+    { baseFreq, damping, stretch },
+  );
+  return null;
+}
+
+export default createPlugin(ModalBank16, {
+  name: "16-Mode Modal Bank",
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

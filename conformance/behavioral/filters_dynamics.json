@@ -1,0 +1,1246 @@
+{
+  "cases": [
+    {
+      "id": "std-filters-svf-outputs-identities-and-unity-bp-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { svfOutputs } from \"gedk/std/filters\";\nfunction SvfOutputsProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<7> => {\n    const x = input[0];\n    const [lp, bp, hp, notch] = svfOutputs(x, 2000, 0.9, false);\n    const [, bpUnity] = svfOutputs(x, 2000, 0.9, true);\n    const notchErr = lp + hp - notch;\n    const sumErr = hp + 0.2 * bp + lp - x;\n    return bus(lp, bp, hp, notch, bpUnity, notchErr, sumErr);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SvfOutputsProbe name=\"SvfOutputsProbe\" inputs={[\"In\"]} outputs={[\"LP\", \"BP\", \"HP\", \"Notch\", \"BPUnity\", \"NotchErr\", \"SumErr\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.016607259354671,
+          0.064487866341331,
+          0.122275912668731,
+          0.169025426469291,
+          0.202187863308019,
+          0.220245849300846
+        ],
+        [
+          0.126144658544337,
+          0.237544658894359,
+          0.201399131663344,
+          0.153698680055158,
+          0.098195035950596,
+          0.038968985421958
+        ],
+        [
+          0.958163808936461,
+          -0.111996798120203,
+          -0.1625557390014,
+          -0.199765162480322,
+          -0.221826870498138,
+          -0.228039646385238
+        ],
+        [
+          0.974771068291132,
+          -0.047508931778872,
+          -0.040279826332669,
+          -0.030739736011032,
+          -0.019639007190119,
+          -0.007793797084392
+        ],
+        [
+          0.025228931708867,
+          0.047508931778872,
+          0.040279826332669,
+          0.030739736011032,
+          0.019639007190119,
+          0.007793797084391
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-filters-svf-outputs-d10-unity-bp-peak-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, svfOutputs, useDsp } from \"gedk/std\";\nfunction SvfUnityBpMultiSr() {\n  useDsp((input: SignalBus<1>): SignalBus<2> => {\n    const [, bpRaw] = svfOutputs(input[0], 1000, 0.9, false);\n    const [, bpUnity] = svfOutputs(input[0], 1000, 0.9, true);\n    return bus(bpRaw, bpUnity);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SvfUnityBpMultiSr name=\"SvfUnityBpMultiSr\" inputs={[\"In\"]} outputs={[\"Raw\", \"Unity\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 50.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 1000.0,
+            "amplitude": 1.0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 2.8,
+            "max": 3.7
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.05,
+          "rms": {
+            "min": 0.62,
+            "max": 0.74
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-filters-svf-morph-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { svfBandpass, svfHighpass, svfLowpass, svfMorph } from \"gedk/std/filters\";\nfunction SvfMorphProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<5> => {\n    const m0 = svfMorph<1>(2000, 0.5, 0)(input)[0];\n    const m25 = svfMorph<1>(2000, 0.5, 0.25)(input)[0];\n    const m50 = svfMorph<1>(2000, 0.5, 0.5)(input)[0];\n    const m75 = svfMorph<1>(2000, 0.5, 0.75)(input)[0];\n    const m100 = svfMorph<1>(2000, 0.5, 1)(input)[0];\n    const lpErr = m0 - svfLowpass<1>(2000, 0.5)(input)[0];\n    const bpErr = m50 - svfBandpass<1>(2000, 0.5)(input)[0];\n    const hpErr = m100 - svfHighpass<1>(2000, 0.5)(input)[0];\n    return bus(m25, m75, lpErr, bpErr, hpErr);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SvfMorphProbe name=\"SvfMorphProbe\" inputs={[\"In\"]} outputs={[\"M25\", \"M75\", \"LpErr\", \"BpErr\", \"HpErr\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.064833263082426,
+          0.125982055615992,
+          0.115767753340883,
+          0.100908789400587,
+          0.083366136046283,
+          0.064813316237744
+        ],
+        [
+          0.49245752469973,
+          -0.02798633232472,
+          -0.049598996190059,
+          -0.063266040270279,
+          -0.069983641093787,
+          -0.070939016269572
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-filters-crossover-lr4-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nimport { crossover } from \"gedk/std/filters\";\nfunction CrossoverExactProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<2> => crossover(input[0], 1000));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<CrossoverExactProbe name=\"CrossoverExactProbe\" inputs={[\"In\"]} outputs={[\"Low\", \"High\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          1.5336048021e-05,
+          0.000117024508125,
+          0.000440867016844,
+          0.001128116855145,
+          0.002268068867512,
+          0.003891360528016
+        ],
+        [
+          0.830990253298736,
+          -0.306899520914403,
+          -0.247926025723378,
+          -0.195460123587408,
+          -0.149385394207511,
+          -0.109468501411847
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-filters-crossover-lr4-flat-sum-and-slopes-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, crossover, useDsp } from \"gedk/std\";\nfunction CrossoverFlatMultiSr() {\n  useDsp((input: SignalBus<3>): SignalBus<6> => {\n    const [loAtFc, hiAtFc] = crossover(input[0], 1000);\n    const [loBelow, hiBelow] = crossover(input[1], 1000);\n    const [loAbove, hiAbove] = crossover(input[2], 1000);\n    return bus(loAtFc, hiAtFc, loAtFc + hiAtFc, loBelow + hiBelow, hiBelow, loAbove);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<CrossoverFlatMultiSr name=\"CrossoverFlatMultiSr\" inputs={[\"Fc\", \"Below\", \"Above\"]} outputs={[\"LoFc\", \"HiFc\", \"SumFc\", \"SumBelow\", \"HiRej\", \"LoRej\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 40.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 1000.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "sine",
+            "freqHz": 250.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "sine",
+            "freqHz": 4000.0,
+            "amplitude": 1.0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.33,
+            "max": 0.375
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.33,
+            "max": 0.375
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.68,
+            "max": 0.73
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.68,
+            "max": 0.73
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.06
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.06
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-filters-saturating-svf-and-ladder-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { ladderLowpass, saturatingSvf } from \"gedk/std/filters\";\nfunction NonlinearFilterProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<5> => {\n    const x0 = bus(input[0]);\n    const x1 = bus(input[1]);\n    const sLp = saturatingSvf<1>(1500, 0.5, 1.0, 0)(x0)[0];\n    const sHp = saturatingSvf<1>(1500, 0.5, 1.0, 1)(x0)[0];\n    const sBp = saturatingSvf<1>(1500, 0.5, 1.0, 2)(x0)[0];\n    const lad0 = ladderLowpass<1>(2000, 0.5, 1.0, 0.0)(x1)[0];\n    const lad1 = ladderLowpass<1>(2000, 0.5, 1.0, 1.0)(x1)[0];\n    return bus(sLp, sHp, sBp, lad0, lad1);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<NonlinearFilterProbe name=\"NonlinearFilterProbe\" inputs={[\"Imp\", \"Step\"]} outputs={[\"SLp\", \"SHp\", \"SBp\", \"Lad0\", \"Lad1\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.5,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5,
+          0.5
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.017708630050089,
+          0.031250969743508,
+          0.040927876183715,
+          0.04712573398566,
+          0.050289205151734
+        ],
+        [
+          0.46211715726001,
+          -0.107633867169674,
+          -0.100048545661967,
+          -0.090162389751741,
+          -0.07875668357121,
+          -0.066544642000081
+        ],
+        [
+          0.090343798313984,
+          0.06913341425025,
+          0.049480029936316,
+          0.031794390743392,
+          0.016353922741895,
+          0.003308879639651
+        ],
+        [
+          8.4620986634e-05,
+          0.000682656936569,
+          0.002725689310393,
+          0.007370243977453,
+          0.015532067447831,
+          0.02763564783314
+        ],
+        [
+          0.000166431741737,
+          0.001342912142042,
+          0.005363949971087,
+          0.014513908210063,
+          0.030621983955227,
+          0.05458581626069
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-filters-saturating-svf-d11-hot-drive-bounded-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, saturatingSvf, useDsp } from \"gedk/std\";\nfunction SatSvfBounded() {\n  useDsp((input: SignalBus<1>): SignalBus<4> => {\n    const lp = saturatingSvf<1>(1200, 0.98, 12.0, 0)(input)[0];\n    const hp = saturatingSvf<1>(1200, 0.98, 12.0, 1)(input)[0];\n    const bp = saturatingSvf<1>(1200, 0.98, 12.0, 2)(input)[0];\n    const notch = saturatingSvf<1>(1200, 0.98, 12.0, 3)(input)[0];\n    return bus(lp, hp, bp, notch);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SatSvfBounded name=\"SatSvfBounded\" inputs={[\"In\"]} outputs={[\"LP\", \"HP\", \"BP\", \"Notch\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 40.0,
+        "channels": [
+          {
+            "kind": "step",
+            "amplitude": 5.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 2.0001
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-filters-ladder-d12-rolloff-comp-selfosc-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, ladderLowpass, useDsp } from \"gedk/std\";\nfunction LadderD12Probe() {\n  useDsp((input: SignalBus<4>): SignalBus<5> => {\n    const pass = ladderLowpass<1>(500, 0.0, 1.0, 0.0)(bus(input[0]))[0];\n    const stop = ladderLowpass<1>(500, 0.0, 1.0, 0.0)(bus(input[1]))[0];\n    const dcUncomp = ladderLowpass<1>(1000, 0.8, 1.0, 0.0)(bus(input[2]))[0];\n    const dcComp = ladderLowpass<1>(1000, 0.8, 1.0, 1.0)(bus(input[2]))[0];\n    const selfOsc = ladderLowpass<1>(440, 1.0, 1.0, 0.0)(bus(input[3]))[0];\n    return bus(pass, stop, dcUncomp, dcComp, selfOsc);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<LadderD12Probe name=\"LadderD12Probe\" inputs={[\"Lo\", \"Hi\", \"DC\", \"Ping\"]} outputs={[\"Pass\", \"Stop\", \"Uncomp\", \"Comp\", \"SelfOsc\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 120.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 100.0,
+            "amplitude": 0.05
+          },
+          {
+            "kind": "sine",
+            "freqHz": 2000.0,
+            "amplitude": 0.05
+          },
+          {
+            "kind": "step",
+            "amplitude": 0.05,
+            "offset": 0
+          },
+          {
+            "kind": "noise",
+            "seed": 42,
+            "amplitude": 0.02
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.03,
+            "max": 0.036
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.00045
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.008,
+            "max": 0.015
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.044,
+            "max": 0.055
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.6,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 15.0,
+            "skipMs": 50.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-filters-filterbank-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nimport { filterBank } from \"gedk/std/filters\";\nfunction FilterBankExactProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<1> =>\n    filterBank<1>(3, 250, 1000, 4, [1, 0.5, 0.25])(input),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<FilterBankExactProbe name=\"FilterBankExactProbe\" inputs={[\"In\"]} outputs={[\"Out\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.012141235172176,
+          0.023965533280565,
+          0.023254182776986,
+          0.022394770069206,
+          0.021401807048034,
+          0.020291126696826
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-filters-filterbank-band-selectivity-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, filterBank, useDsp } from \"gedk/std\";\nfunction FilterBankSelectivity() {\n  useDsp((input: SignalBus<3>): SignalBus<3> => {\n    const bank = filterBank<3>(4, 200, 1600, 6, [0, 1, 0, 0]);\n    return bank(input);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<FilterBankSelectivity name=\"FilterBankSelectivity\" inputs={[\"Lo\", \"Target\", \"Hi\"]} outputs={[\"Lo\", \"Target\", \"Hi\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 60.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 200.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "sine",
+            "freqHz": 400.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "sine",
+            "freqHz": 1600.0,
+            "amplitude": 1.0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.12
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.62,
+            "max": 0.75
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.08
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-filters-vocoder-ch0-mod-ch1-car-and-formant-shift-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { vocoder } from \"gedk/std/filters\";\nfunction VocoderTransferProbe() {\n  useDsp((input: SignalBus<4>): SignalBus<4> => {\n    const silentMod = vocoder({ bands: 16, releaseMs: 40 })(bus(input[0], input[1]))[0];\n    const matched = vocoder({ bands: 16, releaseMs: 40 })(bus(input[2], input[2]))[0];\n    const mismatched = vocoder({ bands: 16, releaseMs: 40, formantShift: 0.5 })(bus(input[2], input[3]))[0];\n    const shiftedUp = vocoder({ bands: 16, releaseMs: 40, formantShift: 0.8 })(bus(input[2], input[3]))[0];\n    return bus(silentMod, matched, mismatched, shiftedUp);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<VocoderTransferProbe name=\"VocoderTransferProbe\" inputs={[\"Zero\", \"Noise\", \"Mod440\", \"Car3520\"]} outputs={[\"Silent\", \"Matched\", \"Mismatched\", \"ShiftedUp\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 80.0,
+        "channels": [
+          {
+            "kind": "silence"
+          },
+          {
+            "kind": "noise",
+            "seed": 77,
+            "amplitude": 0.8
+          },
+          {
+            "kind": "sine",
+            "freqHz": 440.0,
+            "amplitude": 0.8
+          },
+          {
+            "kind": "sine",
+            "freqHz": 3520.0,
+            "amplitude": 0.8
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-09
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.15,
+            "max": 0.9
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.0,
+            "max": 0.05
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.1,
+            "max": 0.9
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-filters-vocoder-freeze-holds-envelope-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp, useParam, vocoder } from \"gedk/std\";\nfunction VocoderFreezeProbe() {\n  const modGain = useParam({ id: \"modGain\", name: \"ModGain\", default: 1, min: 0, max: 1, step: 0.01 });\n  const freeze = useParam({ id: \"freeze\", name: \"Freeze\", default: 0, min: 0, max: 1, step: 1 });\n  useDsp((input: SignalBus<2>, p: { modGain: Signal; freeze: Signal }): SignalBus<2> => {\n    const mod = input[0] * p.modGain;\n    const car = input[1];\n    const frozen = vocoder({ bands: 12, releaseMs: 20, freeze: p.freeze })(bus(mod, car))[0];\n    const live = vocoder({ bands: 12, releaseMs: 20, freeze: 0 })(bus(mod, car))[0];\n    return bus(frozen, live);\n  }, { modGain, freeze });\n  return <Box width={80} height={80}><Knob param={modGain} /><Knob param={freeze} /></Box>;\n}\nexport default createPlugin(<VocoderFreezeProbe name=\"VocoderFreezeProbe\" inputs={[\"Mod\", \"Car\"]} outputs={[\"Frozen\", \"Live\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {
+        "modGain": 1.0,
+        "freeze": 0.0
+      },
+      "paramScript": [
+        {
+          "frame": 2400,
+          "param": "freeze",
+          "value": 1.0
+        },
+        {
+          "frame": 2400,
+          "param": "modGain",
+          "value": 0.0
+        }
+      ],
+      "stimulus": {
+        "frames": 5760,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 440.0,
+            "amplitude": 0.8
+          },
+          {
+            "kind": "noise",
+            "seed": 99,
+            "amplitude": 0.8
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.06,
+            "max": 0.9,
+            "startFrame": 3600,
+            "endFrame": 5760
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.0,
+            "max": 0.03,
+            "startFrame": 4400,
+            "endFrame": 5760
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-dynamics-vactrol-and-lpg-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { lowPassGate, vactrol } from \"gedk/std/dynamics\";\nfunction VactrolLpgExact() {\n  useDsp((input: SignalBus<2>): SignalBus<5> => {\n    const vacIdle = vactrol(0, 10, 100, 0.5);\n    const vacStep = vactrol(input[0], 10, 100, 0.5);\n    const lpgMid = lowPassGate<1>(0.5, 10000, 0.25, 0.1)(bus(input[1]))[0];\n    const lpgClosed = lowPassGate<1>(0.0, 10000, 0.25, 0.1)(bus(input[1]))[0];\n    const lpgBleed = lowPassGate<1>(0.5, 10000, 0.25, 1.0)(bus(input[1]))[0];\n    return bus(vacIdle, vacStep, lpgMid, lpgClosed, lpgBleed);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<VactrolLpgExact name=\"VactrolLpgExact\" inputs={[\"Step\", \"Imp\"]} outputs={[\"VacIdle\", \"VacStep\", \"LpgMid\", \"LpgClosed\", \"LpgBleed\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.000323471707035,
+          0.000513195023697,
+          0.000791552923065,
+          0.001154089344207,
+          0.001596511452519,
+          0.002114737871542
+        ],
+        [
+          0.050725619430616,
+          0.002813047501211,
+          0.005364146111494,
+          0.007582686145828,
+          0.009493199901124,
+          0.0111193411353
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.5,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-dynamics-vactrol-d13-decay-and-lpg-sweep-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, lowPassGate, useDsp, useParam, vactrol } from \"gedk/std\";\nfunction VactrolD13Probe() {\n  const gate = useParam({ id: \"gate\", name: \"Gate\", default: 1, min: 0, max: 1, step: 1 });\n  useDsp((input: SignalBus<2>, p: { gate: Signal }): SignalBus<4> => {\n    const env = vactrol(p.gate, 2, 12, 0.5);\n    const gatedAudio = lowPassGate<1>(env, 10000, 0.1, 0.05)(bus(input[0]))[0];\n    const lpgLo = lowPassGate<1>(0.25, 10000, 0.0, 0.0)(bus(input[0]))[0];\n    const lpgHi = lowPassGate<1>(0.25, 10000, 0.0, 0.0)(bus(input[1]))[0];\n    return bus(env, gatedAudio, lpgLo, lpgHi);\n  }, { gate });\n  return <Box width={80} height={80}><Knob param={gate} /></Box>;\n}\nexport default createPlugin(<VactrolD13Probe name=\"VactrolD13Probe\" inputs={[\"Lo\", \"Hi\"]} outputs={[\"Env\", \"Gated\", \"LpgLo\", \"LpgHi\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "gate": 1.0
+      },
+      "paramScript": [
+        {
+          "frame": 200,
+          "param": "gate",
+          "value": 0.0
+        }
+      ],
+      "stimulus": {
+        "durationMs": 180.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 100.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "sine",
+            "freqHz": 4000.0,
+            "amplitude": 1.0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.05,
+            "max": 0.6
+          },
+          "silentAfter": {
+            "ms": 150.0,
+            "threshold": 0.0001
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.05,
+          "silentAfter": {
+            "ms": 155.0,
+            "threshold": 0.0005
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.12,
+            "max": 0.2
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.01
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-dynamics-band-follower-spectral-discrimination-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { bandFollower } from \"gedk/std/dynamics\";\nfunction BandFollowerProbe() {\n  useDsp((input: SignalBus<4>): SignalBus<8> => {\n    const [lo0, , , centLo] = bandFollower(5, 80)(input[0]);\n    const [, mid1, , centMid] = bandFollower(5, 80)(input[1]);\n    const [, , hi2, centHi] = bandFollower(5, 80)(input[2]);\n    const [sLo, , , sCent] = bandFollower(5, 80)(input[3]);\n    return bus(lo0, centLo, mid1, centMid, hi2, centHi, sLo, sCent);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<BandFollowerProbe name=\"BandFollowerProbe\" inputs={[\"Lo60\", \"Mid440\", \"Hi4000\", \"Sil\"]} outputs={[\"Lo\", \"CentLo\", \"Mid\", \"CentMid\", \"Hi\", \"CentHi\", \"SilLo\", \"SilCent\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 120.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 60.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "sine",
+            "freqHz": 440.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "sine",
+            "freqHz": 4000.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "silence"
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.7,
+            "max": 1.05
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.15,
+          "rms": {
+            "min": 0.0,
+            "max": 0.08
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.8,
+            "max": 1.05
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.42,
+            "max": 0.56
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.85,
+            "max": 1.05
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.82,
+            "max": 1.01
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-09
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1e-09
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-filters-slice4-adversarial-all-finite",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, crossover, filterBank, ladderLowpass, saturatingSvf, svfMorph, svfOutputs, useDsp, useParam, vocoder } from \"gedk/std\";\nfunction FiltersAdv() {\n  const a = useParam({ id: \"a\", name: \"A\", default: 1000, min: -10, max: 10000, step: 0.01 });\n  const b = useParam({ id: \"b\", name: \"B\", default: 0.5, min: -10, max: 10, step: 0.01 });\n  useDsp((input: SignalBus<2>, p: { a: Signal; b: Signal }): SignalBus<10> => {\n    const x0 = bus(input[0]);\n    const lad = ladderLowpass<1>(p.a, p.b, p.a, p.b)(x0)[0];\n    const morph = svfMorph<1>(p.a, p.b, p.a)(x0)[0];\n    const sat = saturatingSvf<1>(p.a, p.b, p.a, p.b)(x0)[0];\n    const [lp, bp, hp, notch] = svfOutputs(input[0], p.a, p.b, true);\n    const [xLo, xHi] = crossover(input[0], p.a);\n    const fb = filterBank<1>(4, p.a, p.b, p.a, [p.b, p.a, p.b, p.a])(x0)[0];\n    const [vocL, vocR] = vocoder({ bands: 8, formantShift: p.a, releaseMs: p.b, freeze: p.a, emphasis: p.b, stereoWidth: p.a })(input);\n    return bus(lad, morph, sat, lp + bp + hp + notch, xLo, xHi, fb, vocL, vocR, lp);\n  }, { a, b });\n  return <Box width={100} height={80}><Knob param={a} /><Knob param={b} /></Box>;\n}\nexport default createPlugin(<FiltersAdv name=\"FiltersAdv\" inputs={[\"Mod\", \"Car\"]} outputs={[\"Lad\", \"Morph\", \"Sat\", \"SvfSum\", \"XLo\", \"XHi\", \"Fb\", \"VocL\", \"VocR\", \"Lp\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "a": "NaN",
+        "b": "Infinity"
+      },
+      "paramScript": [
+        {
+          "frame": 0,
+          "param": "a",
+          "value": "NaN"
+        },
+        {
+          "frame": 0,
+          "param": "b",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "a",
+          "value": "Infinity"
+        },
+        {
+          "frame": 16,
+          "param": "b",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "a",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 32,
+          "param": "b",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "a",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "b",
+          "value": -1000000000.0
+        }
+      ],
+      "stimulus": {
+        "frames": 64,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 440.0,
+            "amplitude": 0.8
+          },
+          {
+            "kind": "noise",
+            "seed": 321,
+            "amplitude": 0.8
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-dynamics-slice4-adversarial-all-finite",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bandFollower, bus, createPlugin, lowPassGate, useDsp, useParam, vactrol } from \"gedk/std\";\nfunction DynamicsAdv() {\n  const a = useParam({ id: \"a\", name: \"A\", default: 0.5, min: -10, max: 1000, step: 0.01 });\n  const b = useParam({ id: \"b\", name: \"B\", default: 100, min: -10, max: 1000, step: 0.01 });\n  useDsp((input: SignalBus<1>, p: { a: Signal; b: Signal }): SignalBus<6> => {\n    const vac = vactrol(p.a, p.b, p.a, p.b);\n    const lpg = lowPassGate<1>(p.a, p.b, p.a, p.b)(input)[0];\n    const [lo, mid, hi, cent] = bandFollower(p.a, p.b)(input[0]);\n    return bus(vac, lpg, lo, mid, hi, cent);\n  }, { a, b });\n  return <Box width={100} height={80}><Knob param={a} /><Knob param={b} /></Box>;\n}\nexport default createPlugin(<DynamicsAdv name=\"DynamicsAdv\" inputs={[\"In\"]} outputs={[\"Vac\", \"Lpg\", \"Lo\", \"Mid\", \"Hi\", \"Cent\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "a": "NaN",
+        "b": "Infinity"
+      },
+      "paramScript": [
+        {
+          "frame": 0,
+          "param": "a",
+          "value": "NaN"
+        },
+        {
+          "frame": 0,
+          "param": "b",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "a",
+          "value": "Infinity"
+        },
+        {
+          "frame": 16,
+          "param": "b",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "a",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 32,
+          "param": "b",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "a",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "b",
+          "value": -1000000000.0
+        }
+      ],
+      "stimulus": {
+        "frames": 64,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 440.0,
+            "amplitude": 0.8
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-filters-svf-morph-response-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { svfMorph } from \"gedk/std/filters\";\nfunction SvfMorphMultiSr() {\n  useDsp((input: SignalBus<3>): SignalBus<6> => {\n    const lpPass = svfMorph<1>(1000, 0.5, 0.0)(bus(input[0]))[0];\n    const lpStop = svfMorph<1>(1000, 0.5, 0.0)(bus(input[2]))[0];\n    const bpPass = svfMorph<1>(1000, 0.5, 0.5)(bus(input[1]))[0];\n    const bpStop = svfMorph<1>(1000, 0.5, 0.5)(bus(input[0]))[0];\n    const hpPass = svfMorph<1>(1000, 0.5, 1.0)(bus(input[2]))[0];\n    const hpStop = svfMorph<1>(1000, 0.5, 1.0)(bus(input[0]))[0];\n    return bus(lpPass, lpStop, bpPass, bpStop, hpPass, hpStop);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SvfMorphMultiSr name=\"SvfMorphMultiSr\" inputs={[\"Lo\", \"Mid\", \"Hi\"]} outputs={[\"LpP\", \"LpS\", \"BpP\", \"BpS\", \"HpP\", \"HpS\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 40.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 200.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "sine",
+            "freqHz": 1000.0,
+            "amplitude": 1.0
+          },
+          {
+            "kind": "sine",
+            "freqHz": 4000.0,
+            "amplitude": 1.0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.65,
+            "max": 0.78
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.08
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.62,
+            "max": 0.78
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.05,
+            "max": 0.25
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.65,
+            "max": 0.78
+          }
+        },
+        {
+          "allFinite": true,
+          "rms": {
+            "min": 0.0,
+            "max": 0.06
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    }
+  ]
+}

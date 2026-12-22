@@ -1,0 +1,28 @@
+// A stereo lowpass filter built from a pure functional helper in a shared module.
+import { bus, createPlugin, useDsp, useParam } from "gedk/std";
+import { onePole } from "./lib/one_pole";
+
+function StereoLowpass() {
+  const cutoff = useParam({
+    id: "cutoff",
+    name: "Cutoff (Hz)",
+    default: 2000,
+    min: 20,
+    max: 20000,
+    scale: "log",
+  });
+
+  useDsp(
+    (input: SignalBus<2>, p: { cutoff: Signal }): SignalBus<2> =>
+      bus(onePole(input[0], p.cutoff), onePole(input[1], p.cutoff)),
+    { cutoff },
+  );
+  return null;
+}
+
+export default createPlugin(StereoLowpass, {
+  name: "Stereo lowpass",
+  description: "Stereo lowpass",
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

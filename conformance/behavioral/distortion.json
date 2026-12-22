@@ -1,0 +1,710 @@
+{
+  "cases": [
+    {
+      "id": "std-distortion-ring-mod-and-diode-ring-mod-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { diodeRingMod, ringMod } from \"gedk/std/distortion\";\nfunction RingModProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<4> => {\n    const c = input[0];\n    const m = input[1];\n    return bus(\n      ringMod(c, m, 0),\n      ringMod(c, m, 0.5),\n      diodeRingMod(c, m, 0.5),\n      diodeRingMod(c, m, 1.0),\n    );\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<RingModProbe name=\"RingModProbe\" inputs={[\"Carrier\", \"Mod\"]} outputs={[\"RM0\", \"RM5\", \"DRM5\", \"DRM1\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          0.8,
+          0.1,
+          0.5,
+          -0.6,
+          5.0
+        ],
+        [
+          0.8,
+          0.0,
+          0.1,
+          0.5,
+          0.8,
+          5.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.0,
+          0.038461538461538,
+          0.5,
+          -0.657534246575342,
+          0.99009900990099
+        ],
+        [
+          0.0,
+          0.0,
+          0.166666666666667,
+          0.833333333333333,
+          -0.905660377358491,
+          0.998003992015968
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.95796513044832,
+          -0.999893058775535,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.9975947196942,
+          -0.999999933123714,
+          1.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-distortion-cross-mod-helpers-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { comparatorMod, crossFold, digitalXor } from \"gedk/std/distortion\";\nfunction CrossModHelpersProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<7> => {\n    const c = input[0];\n    const m = input[1];\n    return bus(\n      crossFold(c, m, 0.5),\n      digitalXor(c, m, 1.0),\n      digitalXor(c, m, 0.5),\n      comparatorMod(c, m, 0.0),\n      comparatorMod(c, m, 1 / 2.995),\n      comparatorMod(c, m, 2 / 2.995),\n      comparatorMod(c, m, 1.0),\n    );\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<CrossModHelpersProbe name=\"CrossModHelpersProbe\" inputs={[\"Carrier\", \"Mod\"]} outputs={[\"Fold\", \"Xor1\", \"Xor5\", \"Cmp0\", \"Cmp1\", \"Cmp2\", \"Cmp3\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          0.5,
+          0.500030517578125,
+          -0.5,
+          0.2,
+          0.6
+        ],
+        [
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          -0.7,
+          -0.2
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.265830034571317,
+          -0.579972043657969,
+          0.559979348073009,
+          -0.771941271380777,
+          0.806470238794656
+        ],
+        [
+          0.0,
+          0.75,
+          3.0517578125e-05,
+          -0.75,
+          -0.50006103515625,
+          -0.666656494140625
+        ],
+        [
+          0.0,
+          0.6375,
+          0.350025939941406,
+          -0.2875,
+          -0.425030517578125,
+          -0.193328247070313
+        ],
+        [
+          0.0,
+          0.25,
+          0.5,
+          -0.5,
+          -0.7,
+          -0.2
+        ],
+        [
+          0.0,
+          0.5,
+          0.500030517578125,
+          0.75,
+          0.2,
+          0.6
+        ],
+        [
+          0.0,
+          0.5,
+          0.500030517578125,
+          0.75,
+          -0.7,
+          0.6
+        ],
+        [
+          0.0,
+          -0.495,
+          -0.495030212402344,
+          0.75,
+          0.693,
+          -0.594
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-distortion-cross-modulate-all-algos-and-d15-alignment-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { crossModulate } from \"gedk/std/distortion\";\nfunction CrossModulateProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<8> => {\n    const [a0, aux0] = crossModulate(0.0, 0.5)(input);\n    const [a1] = crossModulate(0.2, 0.5)(input);\n    const [a2] = crossModulate(0.4, 0.5)(input);\n    const [a3] = crossModulate(0.6, 0.5)(input);\n    const [a4] = crossModulate(0.8, 0.5)(input);\n    const [a5] = crossModulate(1.0, 0.5)(input);\n    const alignErr = a0 - aux0;\n    return bus(a0, aux0, a1, a2, a3, a4, a5, alignErr);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<CrossModulateProbe name=\"CrossModulateProbe\" inputs={[\"Carrier\", \"Mod\"]} outputs={[\"A0\", \"Aux0\", \"A1\", \"A2\", \"A3\", \"A4\", \"A5\", \"AlignErr\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.6,
+          -0.4,
+          0.8,
+          0.2,
+          -0.5,
+          0.0
+        ],
+        [
+          0.5,
+          0.7,
+          -0.3,
+          -0.6,
+          0.4,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          -0.0171875,
+          0.2875,
+          0.3640625,
+          0.2015625,
+          0.0234375,
+          -0.140625
+        ],
+        [
+          -0.0171875,
+          0.2875,
+          0.3640625,
+          0.2015625,
+          0.0234375,
+          -0.140625
+        ],
+        [
+          -0.075592580879096,
+          0.567142432763988,
+          0.693821130479037,
+          0.628888075168232,
+          -0.048319261419322,
+          -0.536221162002151
+        ],
+        [
+          0.0,
+          0.312754978410441,
+          0.049262662814144,
+          -0.448261254916751,
+          -0.776635006458634,
+          -0.229962656554739
+        ],
+        [
+          0.00693374422188,
+          0.449725337146981,
+          0.174111870114143,
+          -0.214786248189113,
+          -0.738220080263837,
+          -0.225265490337149
+        ],
+        [
+          -0.011012573242188,
+          0.354998474121094,
+          0.429396209716797,
+          0.140012054443359,
+          -0.054825973510742,
+          -0.179940032958984
+        ],
+        [
+          -0.0171796875,
+          0.33125,
+          0.5132734375,
+          0.4764921875,
+          0.459875,
+          -0.13940625
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-distortion-circuit-folder-buchla-259-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { circuitFolder } from \"gedk/std/distortion\";\nfunction CircuitFolderProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<3> => {\n    const f0 = circuitFolder<1>(0, 0, 1)(bus(input[0]))[0];\n    const f12 = circuitFolder<1>(12, 0, 1)(bus(input[1]))[0];\n    const fDry = circuitFolder<1>(12, 0.5, 0)(bus(input[1]))[0];\n    return bus(f0, f12, fDry);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<CircuitFolderProbe name=\"CircuitFolderProbe\" inputs={[\"V0\", \"V12\"]} outputs={[\"F0\", \"F12\", \"Dry\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          0.5,
+          1.0,
+          -1.0,
+          2.0,
+          3.0,
+          6.0,
+          12.0
+        ],
+        [
+          0.0,
+          0.25,
+          0.5,
+          -0.5,
+          1.0,
+          -1.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.510204081632653,
+          0.441043385680064,
+          -0.441043385680064,
+          -0.585635359116022,
+          0.23092353000173,
+          0.332729457007077,
+          -0.923274399039301
+        ],
+        [
+          0.0,
+          0.444280645499486,
+          -0.582025364564398,
+          0.582025364564398,
+          0.083630721105506,
+          -0.083630721105506,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.25,
+          0.5,
+          -0.5,
+          1.0,
+          -1.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-distortion-mu-law-crusher-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { muLawCrusher } from \"gedk/std/distortion\";\nfunction MuLawProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<3> => {\n    const m64 = muLawCrusher<1>(64, 255, 1)(input)[0];\n    const m256 = muLawCrusher<1>(256, 255, 1)(input)[0];\n    const mDry = muLawCrusher<1>(64, 255, 0)(input)[0];\n    return bus(m64, m256, mDry);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<MuLawProbe name=\"MuLawProbe\" inputs={[\"In\"]} outputs={[\"M64\", \"M256\", \"Dry\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          0.01,
+          -0.01,
+          0.25,
+          0.9,
+          -1.0,
+          1.0,
+          0.005
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.009268963376529,
+          -0.009268963376529,
+          0.247058823529412,
+          0.840272479627259,
+          -1.0,
+          1.0,
+          0.005405546000021
+        ],
+        [
+          0.0,
+          0.009852958120575,
+          -0.009852958120575,
+          0.247058823529412,
+          0.916678568864297,
+          -1.0,
+          1.0,
+          0.005010106939268
+        ],
+        [
+          0.0,
+          0.01,
+          -0.01,
+          0.25,
+          0.9,
+          -1.0,
+          1.0,
+          0.005
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-distortion-rate-reducer-polyblep-and-bypass-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { rateReducer } from \"gedk/std/distortion\";\nfunction RateReducerProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<4> => {\n    const r12k = rateReducer<1>(12000, 1)(input)[0];\n    const r20k = rateReducer<1>(20000, 1)(input)[0];\n    const r48k = rateReducer<1>(48000, 1)(input)[0];\n    const r60k = rateReducer<1>(60000, 1)(input)[0];\n    return bus(r12k, r20k, r48k, r60k);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<RateReducerProbe name=\"RateReducerProbe\" inputs={[\"In\"]} outputs={[\"R12k\", \"R20k\", \"R48k\", \"R60k\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.2,
+          0.8,
+          -0.4,
+          0.6,
+          -0.9,
+          0.3,
+          0.1,
+          -0.5
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.3,
+          0.6,
+          0.6,
+          0.6
+        ],
+        [
+          0.0,
+          0.0,
+          0.0576,
+          0.2944,
+          0.3016,
+          -0.3056,
+          -0.6,
+          -0.4144
+        ],
+        [
+          0.2,
+          0.8,
+          -0.4,
+          0.6,
+          -0.9,
+          0.3,
+          0.1,
+          -0.5
+        ],
+        [
+          0.2,
+          0.8,
+          -0.4,
+          0.6,
+          -0.9,
+          0.3,
+          0.1,
+          -0.5
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-distortion-rate-reducer-invariance-and-bypass-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, rateReducer, useDsp } from \"gedk/std\";\nfunction RateReducerMultiSr() {\n  useDsp((input: SignalBus<1>): SignalBus<3> => {\n    const reduced = rateReducer<1>(4000, 1)(input)[0];\n    const bypassed = rateReducer<1>(200000, 1)(input)[0];\n    return bus(reduced, bypassed, input[0]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<RateReducerMultiSr name=\"RateReducerMultiSr\" inputs={[\"In\"]} outputs={[\"Reduced\", \"Bypass\", \"Dry\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 50.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 440.0,
+            "amplitude": 1.0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.02,
+          "rms": {
+            "min": 0.69,
+            "max": 0.72
+          },
+          "dcAbsMax": 0.01,
+          "fundamentalHz": {
+            "targetHz": 440.0,
+            "centsTolerance": 25.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "matchesChannel": {
+            "channel": 2,
+            "tolerance": 1e-12
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-distortion-circuit-folder-mu-law-cross-mod-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, circuitFolder, createPlugin, crossModulate, muLawCrusher, useDsp } from \"gedk/std\";\nfunction DistortionMultiSr() {\n  useDsp((input: SignalBus<2>): SignalBus<4> => {\n    const folded = circuitFolder<1>(12, 0.5, 1)(bus(input[0]))[0];\n    const crushed = muLawCrusher<1>(64, 255, 1)(bus(input[0]))[0];\n    const [xmod, aux] = crossModulate(0.4, 0.5)(input);\n    return bus(folded, crushed, xmod, aux);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<DistortionMultiSr name=\"DistortionMultiSr\" inputs={[\"L\", \"R\"]} outputs={[\"Fold\", \"MuLaw\", \"XMod\", \"Aux\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 120.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 220.0,
+            "amplitude": 0.8
+          },
+          {
+            "kind": "sine",
+            "freqHz": 330.0,
+            "amplitude": 0.7
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.85,
+          "rms": {
+            "min": 0.39,
+            "max": 0.43
+          },
+          "dcAbsMax": 0.02
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.85,
+          "rms": {
+            "min": 0.55,
+            "max": 0.6
+          },
+          "dcAbsMax": 0.01
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.4,
+            "max": 0.9
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.8,
+          "rms": {
+            "min": 0.3,
+            "max": 0.45
+          },
+          "dcAbsMax": 0.02
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-distortion-all-exports-adversarial-param-script",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport {\n  bus,\n  circuitFolder,\n  comparatorMod,\n  createPlugin,\n  crossFold,\n  crossModulate,\n  digitalXor,\n  diodeRingMod,\n  muLawCrusher,\n  rateReducer,\n  ringMod,\n  useDsp,\n  useParam,\n} from \"gedk/std\";\nfunction DistortionAdversarial() {\n  const p1 = useParam({ id: \"p1\", name: \"P1\", default: 0.5, min: 0, max: 1, step: 0.01 });\n  const p2 = useParam({ id: \"p2\", name: \"P2\", default: 0.5, min: 0, max: 1, step: 0.01 });\n  const p3 = useParam({ id: \"p3\", name: \"P3\", default: 1, min: 0, max: 1, step: 0.01 });\n  useDsp(\n    (input: SignalBus<2>, p: { p1: Signal; p2: Signal; p3: Signal }): SignalBus<10> => {\n      const c = input[0];\n      const m = input[1];\n      const oRm = ringMod(c, m, p.p1);\n      const oDrm = diodeRingMod(c, m, p.p1);\n      const oCf = crossFold(c, m, p.p1);\n      const oXor = digitalXor(c, m, p.p1);\n      const oCmp = comparatorMod(c, m, p.p1);\n      const [oXm, oXmAux] = crossModulate(p.p1, p.p2)(input);\n      const oFold = circuitFolder<1>(p.p1, p.p2, p.p3)(bus(c))[0];\n      const oMu = muLawCrusher<1>(p.p1, p.p2, p.p3)(bus(c))[0];\n      const oRr = rateReducer<1>(p.p1, p.p3)(bus(c))[0];\n      return bus(oRm, oDrm, oCf, oXor, oCmp, oXm, oXmAux, oFold, oMu, oRr);\n    },\n    { p1, p2, p3 },\n  );\n  return <Box width={100} height={80}><Knob param={p1} /><Knob param={p2} /><Knob param={p3} /></Box>;\n}\nexport default createPlugin(<DistortionAdversarial name=\"DistortionAdversarial\" inputs={[\"L\", \"R\"]} outputs={[\"RM\", \"DRM\", \"CF\", \"XOR\", \"CMP\", \"XM\", \"XMAux\", \"Fold\", \"Mu\", \"RR\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "p1": "NaN",
+        "p2": "Infinity",
+        "p3": "-Infinity"
+      },
+      "paramScript": [
+        {
+          "frame": 0,
+          "param": "p1",
+          "value": "NaN"
+        },
+        {
+          "frame": 0,
+          "param": "p2",
+          "value": "Infinity"
+        },
+        {
+          "frame": 0,
+          "param": "p3",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "p1",
+          "value": "Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "p2",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "p3",
+          "value": "NaN"
+        },
+        {
+          "frame": 64,
+          "param": "p1",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 64,
+          "param": "p2",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 64,
+          "param": "p3",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 96,
+          "param": "p1",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 96,
+          "param": "p2",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 96,
+          "param": "p3",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 128,
+          "param": "p1",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 128,
+          "param": "p2",
+          "value": "NaN"
+        },
+        {
+          "frame": 128,
+          "param": "p3",
+          "value": "Infinity"
+        }
+      ],
+      "stimulus": {
+        "frames": 192,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 330.0,
+            "amplitude": 0.9
+          },
+          {
+            "kind": "noise",
+            "seed": 77,
+            "amplitude": 0.8
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 2.0
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 2.5
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 2.0
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.5
+        }
+      ],
+      "tolerance": 1e-06
+    }
+  ]
+}

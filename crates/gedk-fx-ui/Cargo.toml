@@ -1,0 +1,15 @@
+[package]
+name = "gedk-fx-ui"
+description = "Reusable audio controls and 2D pannable/zoomable canvas built on gedk"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+gedk.workspace = true
+gedk-platform.workspace = true
+gedk-renderer.workspace = true
+serde.workspace = true

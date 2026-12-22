@@ -1,0 +1,153 @@
+/**
+ * Functional DSP graph combinators: serial chaining, telemetry-preserving pipelines,
+ * wet/dry blending, parallel routing, mid/side processing, and metering.
+ */
+
+import { clamp, onePoleCoef, safeNum } from "./math.gedk";
+
+export type DspStage<N extends number = 2, M extends number = N> =
+  (input: SignalBus<N>) => SignalBus<M>;
+
+export interface DspOutput<M extends number = 2, S = {}> {
+  readonly output: SignalBus<M>;
+  readonly signals: S;
+  readonly report?: HostReport;
+}
+
+export type DspProcessor<N extends number = 2, M extends number = 2, S = {}> =
+  (input: SignalBus<N>) => DspOutput<M, S>;
+
+/** Identity bus stage passing all channels through unchanged. */
+export function identity<N extends number>(input: SignalBus<N>): SignalBus<N> {
+  return input;
+}
+
+function applyStages<N extends number>(
+  input: SignalBus<N>,
+  stages: readonly DspStage<N, N>[],
+  idx: number,
+): SignalBus<N> {
+  if (idx >= stages.length) {
+    return input;
+  }
+  return applyStages(stages[idx](input), stages, idx + 1);
+}
+
+/** Composes zero or more `DspStage` functions sequentially from left to right. */
+export function chain<N extends number>(...stages: DspStage<N, N>[]): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => applyStages(input, stages, 0);
+}
+
+/**
+ * Pipes a telemetry-publishing `DspProcessor` through zero or more post-stages
+ * while preserving the source processor's published `signals` map.
+ */
+export function pipeDsp<N extends number, M extends number, S>(
+  source: DspProcessor<N, M, S>,
+  ...stages: DspStage<M, M>[]
+): DspProcessor<N, M, S> {
+  return (input: SignalBus<N>): DspOutput<M, S> => {
+    const res = source(input);
+    const report = res?.report;
+    if (report !== undefined) {
+      return {
+        output: applyStages(res.output, stages, 0),
+        signals: res.signals,
+        report,
+      };
+    }
+    return {
+      output: applyStages(res.output, stages, 0),
+      signals: res.signals,
+    };
+  };
+}
+
+/** Blends dry input (`mix = 0`) with `stage(input)` (`mix = 1`). */
+export function wetDry<N extends number>(mix: Signal, stage: DspStage<N, N>): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const m = clamp(safeNum(mix, 0.5), 0, 1);
+    const wet = stage(input);
+    return input.zip(wet, (dry: Signal, w: Signal): Signal => dry * (1 - m) + w * m);
+  };
+}
+
+/** Runs two stages in parallel and blends `a` (`mix = 0`) with `b` (`mix = 1`). */
+export function parallel<N extends number>(
+  a: DspStage<N, N>,
+  b: DspStage<N, N>,
+  mix: Signal = 0.5,
+): DspStage<N, N> {
+  return (input: SignalBus<N>): SignalBus<N> => {
+    const m = clamp(safeNum(mix, 0.5), 0, 1);
+    const outA = a(input);
+    const outB = b(input);
+    return outA.zip(outB, (sa: Signal, sb: Signal): Signal => sa * (1 - m) + sb * m);
+  };
+}
+
+/** Encodes stereo to mid/side, applies `midStage` and `sideStage`, and decodes back to stereo. */
+export function midSide(
+  midStage: DspStage<1, 1>,
+  sideStage: DspStage<1, 1>,
+): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => {
+    const mid = (input[0] + input[1]) * 0.5;
+    const side = (input[0] - input[1]) * 0.5;
+    const mOut = midStage(bus(mid)).value();
+    const sOut = sideStage(bus(side)).value();
+    return bus(mOut + sOut, mOut - sOut);
+  };
+}
+
+/** Lifts a mono scalar processor into a dual-mono stereo `DspStage<2, 2>`. */
+export function stereo(monoFn: (x: Signal) => Signal): DspStage<2, 2> {
+  return (input: SignalBus<2>): SignalBus<2> => bus(monoFn(input[0]), monoFn(input[1]));
+}
+
+/**
+ * Wraps a memoryless scalar waveshaper `fn` in 2x oversampling using 4-tap
+ * Lagrange midpoint interpolation (`(-x[n-3] + 9*x[n-2] + 9*x[n-1] - x[n]) / 16`)
+ * and 3-tap `[0.25, 0.5, 0.25]` decimation.
+ *
+ * `fn` MUST be memoryless (stateless), because it is evaluated twice per sample.
+ * Introduces a fixed linear-phase latency of `1.5` samples (callers may report
+ * latency via `HostReport.latencySamples`).
+ */
+export function oversample2x(fn: (x: Signal) => Signal): (x: Signal) => Signal {
+  return (x: Signal): Signal => {
+    const x0 = safeNum(x, 0);
+    const x1 = z1(x0);
+    const x2 = z1(x1);
+    const x3 = z1(x2);
+    const xMid = (-x3 + 9 * x2 + 9 * x1 - x0) * 0.0625;
+    const yMid = safeNum(fn(xMid), 0);
+    const yCur = safeNum(fn(x1), 0);
+    const yPrev = z1(yCur);
+    return 0.25 * yPrev + 0.5 * yMid + 0.25 * yCur;
+  };
+}
+
+/** Wraps a stereo-output stage to publish `level` (peak meter) and `wave` (256-sample scope ring buffer). */
+export function withMeter<N extends number>(
+  stage: DspStage<N, 2>,
+): DspProcessor<N, 2, { readonly level: Signal; readonly wave: SignalBuffer }> {
+  return (input: SignalBus<N>) => {
+    const output = stage(input);
+    const mono = (output[0] + output[1]) * 0.5;
+    const rect = Math.max(Math.abs(output[0]), Math.abs(output[1]));
+    const atk = onePoleCoef(3);
+    const rel = onePoleCoef(80);
+    const level = feedback((prev: Signal): Signal => {
+      const c = select(rect > prev, atk, rel);
+      return prev * c + rect * (1 - c);
+    });
+    return {
+      output,
+      signals: {
+        level,
+        wave: ringBuffer(mono, 256),
+      },
+    };
+  };
+}

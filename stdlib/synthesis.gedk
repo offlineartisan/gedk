@@ -1,0 +1,722 @@
+/**
+ * Spectral, formant, phase-distortion, wavetable, wave-terrain, and clean-room
+ * 4-operator FM synthesis oscillators and voices.
+ *
+ * Portions (`additiveOsc`, `wavetableOsc`, `waveTerrainOsc`, `formantOsc`,
+ * `vosimOsc`, `grainletOsc`, `phaseDistortionOsc`) incorporate algorithms
+ * derived from Mutable Instruments `eurorack`
+ * (`plaits/dsp/oscillator/harmonic_oscillator.h`,
+ * `plaits/dsp/oscillator/wavetable_oscillator.h`,
+ * `plaits/dsp/oscillator/formant_oscillator.h`,
+ * `plaits/dsp/oscillator/vosim_oscillator.h`,
+ * `plaits/dsp/oscillator/grainlet_oscillator.h`,
+ * `plaits/dsp/engine/additive_engine.cc`,
+ * `plaits/dsp/engine/wavetable_engine.cc`,
+ * `plaits/dsp/engine2/wave_terrain_engine.cc`,
+ * `plaits/dsp/engine2/phase_distortion_engine.cc`),
+ * Copyright 2012-2021 Emilie Gillet, MIT License.
+ *
+ * `fm4Operator` and `fm4Voice` are clean-room floating-point implementations
+ * of textbook phase-modulation synthesis.
+ */
+
+import { adsr } from "./envelopes.gedk";
+import type { VoiceSignals } from "./instruments.gedk";
+import { octavesToRatio } from "./lfo.gedk";
+import { clamp, dcBlock, lerp, safeDiv, safeNum } from "./math.gedk";
+import { risingEdge } from "./modulation.gedk";
+import { nextBlepSample, thisBlepSample } from "./osc.gedk";
+
+/** Per-operator configuration for `fm4Voice`. */
+export interface Fm4OpOpts {
+  /** Frequency ratio relative to the voice pitch (`[0.125, 16]`). */
+  readonly ratio?: Signal;
+  /** Fine linear detune in Hz (`[-100, 100]`, default `0`). */
+  readonly detuneHz?: Signal;
+  /** Operator amplitude / modulation index in radians (`[0, 16]`). */
+  readonly level?: Signal;
+  /** Envelope attack time in ms (`[0.1, 60000]`). */
+  readonly attackMs?: Signal;
+  /** Envelope decay time in ms (`[0.1, 60000]`). */
+  readonly decayMs?: Signal;
+  /** Envelope sustain level (`[0, 1]`). */
+  readonly sustain?: Signal;
+  /** Envelope release time in ms (`[0.1, 60000]`). */
+  readonly releaseMs?: Signal;
+}
+
+/** Configuration options for the clean-room 4-operator FM voice `fm4Voice`. */
+export interface Fm4VoiceOpts {
+  /**
+   * 4-operator FM routing topology (`0..7`, default `0`):
+   * - `0`: serial `1 -> 2 -> 3 -> 4`
+   * - `1`: dual-mod stack `(1 + 2) -> 3 -> 4`
+   * - `2`: split-stack `(1 + (2 -> 3)) -> 4`
+   * - `3`: cascade + mod `((1 -> 2) + 3) -> 4`
+   * - `4`: dual 2-op pairs `(1 -> 2) + (3 -> 4)`
+   * - `5`: 1-to-3 fanout `(1 -> 2) + (1 -> 3) + (1 -> 4)`
+   * - `6`: pair + 2 carriers `(1 -> 2) + 3 + 4`
+   * - `7`: 4 parallel carriers `1 + 2 + 3 + 4`
+   */
+  readonly algorithm?: Signal;
+  /** Operator 1 self-feedback depth in radians (`[0, 4]`, default `0`). */
+  readonly feedback?: Signal;
+  readonly op1?: Fm4OpOpts;
+  readonly op2?: Fm4OpOpts;
+  readonly op3?: Fm4OpOpts;
+  readonly op4?: Fm4OpOpts;
+  /** Pitch-bend range in semitones (`[0, 24]`, default `2`). */
+  readonly bendRange?: Signal;
+  /** Extra pitch modulation in octaves (default `0`). */
+  readonly pitchOctaves?: Signal;
+}
+
+function sumChebyshevHarmonics(
+  k: number,
+  n: number,
+  theta: Signal,
+  twoCos: Signal,
+  hPrev: Signal,
+  hCur: Signal,
+  f0: Signal,
+  cPos: Signal,
+  sigma: Signal,
+  oddGain: Signal,
+  evenGain: Signal,
+  accSig: Signal,
+  accAmp: Signal,
+): SignalBus<2> {
+  const cur = k === 11 || k === 21 || k === 31 ? Math.cos(k * theta) : hCur;
+  const prev = k === 11 || k === 21 || k === 31 ? Math.cos((k - 1) * theta) : hPrev;
+  const d = (k - cPos) / sigma;
+  const envW = Math.exp(-0.5 * d * d);
+  const oeW = k % 2 === 1 ? oddGain : evenGain;
+  const nyqW = Math.max(1 - 2 * k * f0, 0);
+  const w = envW * oeW * nyqW;
+  const nextSig = accSig + w * cur;
+  const nextAmp = accAmp + w;
+  if (k >= n) {
+    return bus(nextSig, nextAmp);
+  }
+  const hNext = twoCos * cur - prev;
+  return sumChebyshevHarmonics(
+    k + 1,
+    n,
+    theta,
+    twoCos,
+    cur,
+    hNext,
+    f0,
+    cPos,
+    sigma,
+    oddGain,
+    evenGain,
+    nextSig,
+    nextAmp,
+  );
+}
+
+/**
+ * Chebyshev-recurrence additive harmonic oscillator at `freq` Hz with compile-time
+ * harmonic count `harmonics` (`1..=32`, default `16`), Gaussian spectral `center` (`[0, 1]`)
+ * and `spread` (`[0, 1]`), `oddEven` balance (`0` odd-only, `0.5` all, `1` even-only),
+ * and per-partial linear Nyquist suppression.
+ */
+export function additiveOsc(
+  freq: Signal,
+  center: Signal = 0.25,
+  spread: Signal = 0.5,
+  oddEven: Signal = 0.5,
+  harmonics: number = 16,
+): Signal {
+  const n = harmonics < 1 ? 1 : harmonics > 32 ? 32 : Math.floor(harmonics);
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const f0 = clamp(safeNum(freq, 0) / sr, 0, 0.48);
+  const c = clamp(safeNum(center, 0.25), 0, 1);
+  const sp = clamp(safeNum(spread, 0.5), 0, 1);
+  const oe = clamp(safeNum(oddEven, 0.5), 0, 1);
+
+  const phase = feedback((prev: Signal): Signal => {
+    const next = prev + f0;
+    return next - Math.floor(next);
+  });
+
+  const theta = 2 * Math.PI * phase;
+  const h1 = Math.cos(theta);
+  const twoCos = 2 * h1;
+  const cPos = 1 + c * (n - 1);
+  const sigma = 0.35 + sp * (n * 0.65 > 1 ? n * 0.65 : 1);
+  const oddGain = clamp(2 * (1 - oe), 0, 1);
+  const evenGain = clamp(2 * oe, 0, 1);
+
+  const totals = sumChebyshevHarmonics(
+    1,
+    n,
+    theta,
+    twoCos,
+    1,
+    h1,
+    f0,
+    cPos,
+    sigma,
+    oddGain,
+    evenGain,
+    0,
+    0,
+  );
+  return safeDiv(totals[0], Math.max(totals[1], 0.001), 0, 1e-9);
+}
+
+function defaultWavetableInit(idx: number): Signal {
+  const th = (2 * Math.PI * (idx % 64)) / 64;
+  const xn = (Math.floor(idx / 64) % 4) / 3;
+  const yn = (Math.floor(idx / 256) % 4) / 3;
+  const bank = Math.floor(idx / 1024) % 2;
+  const invY = 1 - yn;
+
+  // Bank 0: convex quadratic Bernstein blend across harmonic, 2-op FM, and wavefolded waves.
+  // Kept strictly in [-1, 1] without nested clamp/safeNum to keep rdtable init trees compact.
+  const wHarm =
+    0.54 * (Math.sin(th) + xn * (0.5 * Math.sin(2 * th) + 0.33 * Math.sin(3 * th)));
+  const wFm =
+    0.85 * Math.sin(th + (0.25 + 2.6 * xn) * Math.sin((1 + Math.floor(yn * 3)) * th));
+  const wFold =
+    0.85 * Math.sin((1 + 3.0 * xn) * Math.sin(th) + 0.5 * yn * Math.sin(2 * th));
+  const b0 = invY * invY * wHarm + 2 * invY * yn * wFm + yn * yn * wFold;
+
+  // Bank 1: odd-harmonic, formant-FM, and asymmetric fold morph for an independent frame axis.
+  const wOdd =
+    0.58 *
+    (Math.sin(th) + (0.35 + 0.65 * xn) * (0.38 * Math.sin(3 * th) + 0.24 * Math.sin(5 * th)));
+  const wForm =
+    0.82 * Math.sin(th + (0.5 + 2.2 * xn) * Math.sin((2 + Math.floor(yn * 2)) * th));
+  const wSync =
+    0.82 * Math.sin((1.5 + 2.5 * xn) * Math.sin(th) - 0.55 * yn * Math.sin(3 * th));
+  const b1 = invY * invY * wOdd + 2 * invY * yn * wForm + yn * yn * wSync;
+
+  return select(bank < 0.5, b0, b1);
+}
+
+function readWtSample(
+  source: ((index: number) => Signal) | AudioAsset,
+  index: Signal,
+): Signal {
+  if (typeof source === "function") {
+    return rdtable(2048, source, index);
+  }
+  return audioTable(source, index, 0);
+}
+
+function readWtCell(
+  source: ((index: number) => Signal) | AudioAsset,
+  bank: Signal,
+  xi: Signal,
+  yi: Signal,
+  p0: Signal,
+  p1: Signal,
+  pFrac: Signal,
+): Signal {
+  const base = (bank * 16 + yi * 4 + xi) * 64;
+  const s0 = readWtSample(source, base + p0);
+  const s1 = readWtSample(source, base + p1);
+  return lerp(s0, s1, pFrac);
+}
+
+/**
+ * 3-axis trilinearly interpolated wavetable oscillator at `freq` Hz morphing across a
+ * `2 × 4 × 4` bank of 64-sample periodic waves (2048 samples total).
+ *
+ * Each axis independently spans its full `[0, 1]` range:
+ * - `frame` (`[0, 1]`): interpolates between banks `0..1`
+ * - `x` (`[0, 1]`): interpolates across columns `0..3`
+ * - `y` (`[0, 1]`): interpolates across rows `0..3`
+ *
+ * Memory layout: `index = (bank * 16 + row * 4 + col) * 64 + sample` (`0..2047`), with
+ * linear phase wrap within each 64-sample wave (`sample` in `0..63`).
+ * Pass a custom pure `source(index)` callback (evaluated via `rdtable(2048, ...)`) or a
+ * compile-time `AudioAsset` (read via `audioTable(source, index, 0)` using the same layout)
+ * to replace the built-in procedural wavebank. Includes pitch-tracked one-pole anti-aliasing smoothing.
+ */
+export function wavetableOsc(
+  freq: Signal,
+  frame: Signal = 0,
+  x: Signal = 0,
+  y: Signal = 0,
+  source: ((index: number) => Signal) | AudioAsset = defaultWavetableInit,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const f0 = clamp(safeNum(freq, 0) / sr, 1e-6, 0.25);
+
+  const bFrac = clamp(safeNum(frame, 0), 0, 1);
+
+  const xPos = clamp(safeNum(x, 0), 0, 1) * 3;
+  const x0 = Math.min(Math.floor(xPos), 2);
+  const x1 = x0 + 1;
+  const xFrac = xPos - x0;
+
+  const yPos = clamp(safeNum(y, 0), 0, 1) * 3;
+  const y0 = Math.min(Math.floor(yPos), 2);
+  const y1 = y0 + 1;
+  const yFrac = yPos - y0;
+
+  const phase = feedback((prev: Signal): Signal => {
+    const next = prev + f0;
+    return next - Math.floor(next);
+  });
+
+  const pPos = phase * 64;
+  const p0 = Math.floor(pPos) % 64;
+  const p1 = (p0 + 1) % 64;
+  const pFrac = pPos - Math.floor(pPos);
+
+  const c000 = readWtCell(source, 0, x0, y0, p0, p1, pFrac);
+  const c100 = readWtCell(source, 0, x1, y0, p0, p1, pFrac);
+  const c010 = readWtCell(source, 0, x0, y1, p0, p1, pFrac);
+  const c110 = readWtCell(source, 0, x1, y1, p0, p1, pFrac);
+  const plane0 = lerp(lerp(c000, c100, xFrac), lerp(c010, c110, xFrac), yFrac);
+
+  const c001 = readWtCell(source, 1, x0, y0, p0, p1, pFrac);
+  const c101 = readWtCell(source, 1, x1, y0, p0, p1, pFrac);
+  const c011 = readWtCell(source, 1, x0, y1, p0, p1, pFrac);
+  const c111 = readWtCell(source, 1, x1, y1, p0, p1, pFrac);
+  const plane1 = lerp(lerp(c001, c101, xFrac), lerp(c011, c111, xFrac), yFrac);
+
+  const raw = clamp(lerp(plane0, plane1, bFrac), -1.5, 1.5);
+
+  const lpCutNorm = clamp(0.45 - 0.8 * f0, 0.08, 0.45);
+  const lpCoef = 1 - Math.exp(-2 * Math.PI * lpCutNorm);
+  return feedback((prev: Signal): Signal => prev + lpCoef * (raw - prev));
+}
+
+function terrainSquash(x: Signal, a: Signal): Signal {
+  const xa = x * a;
+  return xa / (1 + Math.abs(xa));
+}
+
+function evalWaveTerrainSurface(x: Signal, y: Signal, terrainPos: Signal): Signal {
+  const xy = x * y;
+  const t0 =
+    (terrainSquash(Math.sin(2 * Math.PI * 1.273 * x), 2) -
+      Math.sin(2 * Math.PI * 0.637 * y * (x + 1.571))) *
+    0.57;
+  const t1 = Math.sin(
+    (2 * Math.PI * 0.159 * Math.sin(2 * Math.PI * 0.637 * (x + y))) / (0.2 + xy * xy),
+  );
+  const t2 = Math.sin(
+    (2 * Math.PI * 0.159 * Math.sin(2 * Math.PI * 2.387 * xy)) / (0.35 + xy * xy),
+  );
+  const t3 = Math.sin(
+    (2 * Math.PI * 6.366 * xy) / (2 + Math.abs(5 * (x - 0.25) * (y + 0.25))),
+  );
+  const t4 = Math.sin(
+    2 *
+      Math.PI *
+      (0.159 / (0.17 + Math.abs(y - 0.25)) +
+        0.477 / (0.35 + Math.abs((x + 0.5) * (y + 1.5)))),
+  );
+  const t5 =
+    0.5 * (Math.sin(2 * Math.PI * (1.5 * x + 0.5 * y * y)) + Math.cos(2 * Math.PI * (2 * y - x * x)));
+
+  const pos = clamp(terrainPos, 0, 1) * 5;
+  const idx = Math.min(Math.floor(pos), 4);
+  const frac = pos - idx;
+  const a = select(
+    idx < 0.5,
+    t0,
+    select(idx < 1.5, t1, select(idx < 2.5, t2, select(idx < 3.5, t3, t4))),
+  );
+  const b = select(
+    idx < 0.5,
+    t1,
+    select(idx < 1.5, t2, select(idx < 2.5, t3, select(idx < 3.5, t4, t5))),
+  );
+  return lerp(a, b, frac);
+}
+
+/**
+ * Analytic 2-D wave-terrain oscillator at `freq` Hz tracing an elliptical trajectory over
+ * six morphable closed-form surfaces (`terrain` in `[0, 1]`), with `radius` in `[0, 1]`,
+ * horizontal `offset` in `[-1, 1]`, 2x midpoint oversampling, and a pitch-tracked DC blocker.
+ */
+export function waveTerrainOsc(
+  freq: Signal,
+  terrain: Signal = 0,
+  radius: Signal = 0.5,
+  offset: Signal = 0,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const hz = clamp(safeNum(freq, 0), 0, sr * 0.25);
+  const f0 = clamp(hz / sr, 1e-6, 0.25);
+  const terr = clamp(safeNum(terrain, 0), 0, 1);
+  const radCtrl = clamp(safeNum(radius, 0.5), 0, 1);
+  const xOffset = clamp(safeNum(offset, 0), -1, 1) * 0.9;
+  const xScale = 1 - Math.abs(xOffset);
+
+  const atten = Math.max(1 - 8 * f0, 0);
+  const effRadius = 0.1 + 0.9 * radCtrl * atten * (2 - atten);
+
+  const phase = feedback((prev: Signal): Signal => {
+    const next = prev + f0;
+    return next - Math.floor(next);
+  });
+
+  const th1 = 2 * Math.PI * phase;
+  const x1 = effRadius * Math.cos(th1) * xScale + xOffset;
+  const y1 = effRadius * Math.sin(th1);
+  const z1Val = evalWaveTerrainSurface(x1, y1, terr);
+
+  const th2 = 2 * Math.PI * (phase + 0.5 * f0);
+  const x2 = effRadius * Math.cos(th2) * xScale + xOffset;
+  const y2 = effRadius * Math.sin(th2);
+  const z2Val = evalWaveTerrainSurface(x2, y2, terr);
+
+  const raw = 0.5 * (z1Val + z2Val);
+  const hpHz = clamp(hz * 0.25, 5, sr * 0.05);
+  return dcBlock(raw, hpHz);
+}
+
+/**
+ * PolyBLEP-corrected carrier-synced formant oscillator: a sine at `formantFreq` Hz
+ * restarted on every cycle of `carrierFreq` Hz with `phaseShift` in cycles.
+ */
+export function formantOsc(
+  carrierFreq: Signal,
+  formantFreq: Signal,
+  phaseShift: Signal = 0,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const f0 = clamp(safeNum(carrierFreq, 0) / sr, 1e-6, 0.25);
+  const f1 = clamp(safeNum(formantFreq, 0) / sr, 1e-6, 0.25);
+  const ps = safeNum(phaseShift, 0);
+
+  const state = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const cRaw = prev[0] + f0;
+    const reset = cRaw >= 1;
+    const cNext = select(reset, cRaw - 1, cRaw);
+    const rt = select(reset, clamp(safeDiv(cNext, f0, 0, 1e-9), 0, 1), 0);
+
+    const fAtReset = prev[1] + (1 - rt) * f1;
+    const before = Math.sin(2 * Math.PI * (fAtReset + ps));
+    const after = Math.sin(2 * Math.PI * ps);
+    const disc = after - before;
+
+    const thisSample = prev[2] + select(reset, disc * thisBlepSample(rt), 0);
+    const fAdvRaw = prev[1] + f1;
+    const fAdv = select(fAdvRaw >= 1, fAdvRaw - 1, fAdvRaw);
+    const fNext = select(reset, rt * f1, fAdv);
+    const nextSample =
+      select(reset, disc * nextBlepSample(rt), 0) + Math.sin(2 * Math.PI * (fNext + ps));
+    return bus(cNext, fNext, nextSample, thisSample);
+  });
+
+  return state[3];
+}
+
+/**
+ * Dual-formant VOSIM oscillator synced to `carrierFreq` Hz with formant sines at
+ * `formant1Freq` and `formant2Freq` Hz, carrier start-phase `shape` in `[0, 1]`,
+ * and integrated analytical + pitch-tracked DC removal (zero steady-state DC across `shape`).
+ */
+export function vosimOsc(
+  carrierFreq: Signal,
+  formant1Freq: Signal,
+  formant2Freq: Signal,
+  shape: Signal = 0.5,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const hz = clamp(safeNum(carrierFreq, 0), 0, sr * 0.25);
+  const f0 = clamp(hz / sr, 1e-6, 0.25);
+  const f1 = clamp(safeNum(formant1Freq, 0) / sr, 1e-6, 0.25);
+  const f2 = clamp(safeNum(formant2Freq, 0) / sr, 1e-6, 0.25);
+  const sh = clamp(safeNum(shape, 0.5), 0, 1);
+
+  const state = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const cRaw = prev[0] + f0;
+    const reset = cRaw >= 1;
+    const cNext = select(reset, cRaw - 1, cRaw);
+    const rt = select(reset, clamp(safeDiv(cNext, f0, 0, 1e-9), 0, 1), 0);
+
+    const f1AdvRaw = prev[1] + f1;
+    const f1Adv = select(f1AdvRaw >= 1, f1AdvRaw - 1, f1AdvRaw);
+    const f1Next = select(reset, rt * f1, f1Adv);
+
+    const f2AdvRaw = prev[2] + f2;
+    const f2Adv = select(f2AdvRaw >= 1, f2AdvRaw - 1, f2AdvRaw);
+    const f2Next = select(reset, rt * f2, f2Adv);
+
+    const carrier = Math.sin(2 * Math.PI * (cNext * 0.5 + 0.25)) + 1;
+    const resetPhase = 0.75 - 0.25 * sh;
+    const resetAmp = Math.sin(2 * Math.PI * resetPhase);
+    const formant0 = Math.sin(2 * Math.PI * (f1Next + resetPhase)) - resetAmp;
+    const formant1 = Math.sin(2 * Math.PI * (f2Next + resetPhase)) - resetAmp;
+    // Subtract analytical DC mean (0.5 * resetAmp) to eliminate large offset at shape -> 0.
+    const centered = carrier * (formant0 + formant1) * 0.25 + 0.5 * resetAmp;
+    return bus(cNext, f1Next, f2Next, centered);
+  });
+
+  const hpHz = clamp(hz * 0.25, 5, sr * 0.05);
+  return dcBlock(state[3], hpHz);
+}
+
+function grainletCarrier(phase: Signal, sh: Signal): Signal {
+  const s3 = clamp(sh * 3, 0, 2.999999);
+  const seg = Math.floor(s3);
+  const frac = s3 - seg;
+  const t = 1 - frac;
+  const t3 = t * t * t;
+
+  const p0 = Math.min(phase * (1 + t3 * 15), 1) + 0.75;
+
+  const bp = 0.001 + 0.499 * t3;
+  const p1 =
+    select(phase < bp, phase * (0.5 / bp), 0.5 + ((phase - bp) * 0.5) / (1 - bp)) + 0.75;
+
+  const u3 = frac * frac * frac;
+  const p2 = Math.min(0.25 + phase * (0.5 + u3 * 14.5), 0.75);
+
+  const warped = select(seg < 0.5, p0, select(seg < 1.5, p1, p2));
+  return (Math.sin(2 * Math.PI * warped) + 1) * 0.25;
+}
+
+function evalGrainlet(cPhase: Signal, fPhase: Signal, sh: Signal, bl: Signal): Signal {
+  return (grainletCarrier(cPhase, sh) * (Math.sin(2 * Math.PI * fPhase) + bl)) / (1 + bl);
+}
+
+/**
+ * Windowed formant grainlet oscillator synced to `carrierFreq` Hz with formant sine at
+ * `formantFreq` Hz, 3-segment phase-distorted window `shape` in `[0, 1]`, carrier `bleed`
+ * in `[0, 1]`, and PolyBLEP-corrected phase reset.
+ */
+export function grainletOsc(
+  carrierFreq: Signal,
+  formantFreq: Signal,
+  shape: Signal = 0.5,
+  bleed: Signal = 0,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const f0 = clamp(safeNum(carrierFreq, 0) / sr, 1e-6, 0.125);
+  const f1 = clamp(safeNum(formantFreq, 0) / sr, 1e-6, 0.25);
+  const sh = clamp(safeNum(shape, 0.5), 0, 1);
+  const bl = clamp(safeNum(bleed, 0), 0, 1);
+
+  const state = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const cRaw = prev[0] + f0;
+    const reset = cRaw >= 1;
+    const cNext = select(reset, cRaw - 1, cRaw);
+    const rt = select(reset, clamp(safeDiv(cNext, f0, 0, 1e-9), 0, 1), 0);
+
+    const before = evalGrainlet(1, prev[1] + (1 - rt) * f1, sh, bl);
+    const after = evalGrainlet(0, 0, sh, bl);
+    const disc = after - before;
+
+    const thisSample = prev[2] + select(reset, disc * thisBlepSample(rt), 0);
+    const fAdvRaw = prev[1] + f1;
+    const fAdv = select(fAdvRaw >= 1, fAdvRaw - 1, fAdvRaw);
+    const fNext = select(reset, rt * f1, fAdv);
+    const nextSample =
+      select(reset, disc * nextBlepSample(rt), 0) + evalGrainlet(cNext, fNext, sh, bl);
+    return bus(cNext, fNext, nextSample, thisSample);
+  });
+
+  return state[3];
+}
+
+function asymmetricTri(phase: Signal, pw: Signal): Signal {
+  const p = phase - Math.floor(phase);
+  const w = clamp(pw, 0.01, 0.99);
+  const uni = select(p < w, p / w, 1 - (p - w) / (1 - w));
+  return 2 * uni - 1;
+}
+
+function pdSubStep(
+  pPrev: Signal,
+  mPrev: Signal,
+  f0: Signal,
+  modF: Signal,
+  sym: Signal,
+  asym: Signal,
+  amount: Signal,
+): SignalBus<3> {
+  const pRaw = pPrev + f0;
+  const reset = pRaw >= 1;
+  const pNext = select(reset, pRaw - 1, pRaw);
+  const rt = select(reset, clamp(safeDiv(pNext, f0, 0, 1e-9), 0, 1), 0);
+
+  const mAdvRaw = mPrev + modF;
+  const mAdv = select(mAdvRaw >= 1, mAdvRaw - 1, mAdvRaw);
+  const mNext = select(reset, rt * modF, mAdv);
+
+  const p2 = pNext * pNext;
+  const pSkew = pNext + (p2 * p2 - pNext) * asym;
+  const w = 4 * pNext * (1 - pNext);
+  const win = w * (2 - w);
+  const tri = asymmetricTri(mNext, sym);
+  const y = Math.cos(2 * Math.PI * (pSkew + amount * tri * win));
+  return bus(pNext, mNext, y);
+}
+
+/**
+ * 2x sub-stepped phase-distortion oscillator at `freq` Hz with explicit linear modulator
+ * `ratio` (`[0.125, 16]`), distortion `depth` (`[0, 1]`), triangle/carrier `symmetry`
+ * (`[0.01, 0.99]`, `0.5` symmetric), and high-frequency aliasing attenuation.
+ */
+export function phaseDistortionOsc(
+  freq: Signal,
+  ratio: Signal = 1,
+  depth: Signal = 0.5,
+  symmetry: Signal = 0.5,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const f0 = clamp(safeNum(freq, 0) / sr, 1e-6, 0.45) * 0.5;
+  const r = clamp(safeNum(ratio, 1), 0.125, 16);
+  const modF = clamp(f0 * r, 1e-6, 0.25);
+  const d = clamp(safeNum(depth, 0.5), 0, 1);
+  const sym = clamp(safeNum(symmetry, 0.5), 0.01, 0.99);
+  const asym = Math.abs(sym - 0.5) * 2;
+  const amount = 2.6 * d * d * Math.max(1 - 3.8 * modF, 0);
+
+  const state = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+    const s1 = pdSubStep(prev[0], prev[1], f0, modF, sym, asym, amount);
+    const s2 = pdSubStep(s1[0], s1[1], f0, modF, sym, asym, amount);
+    return bus(s2[0], s2[1], 0.5 * (s1[2] + s2[2]));
+  });
+
+  return state[2];
+}
+
+/**
+ * Clean-room floating-point phase-modulation FM operator at `freq` Hz with external
+ * `phaseMod` (radians), output `level` (`[0, 16]`), 2-sample averaged self-feedback
+ * `feedbackAmt` (`[0, 4]` radians), and rising-edge `sync` reset (`> 0.5`).
+ */
+export function fm4Operator(
+  freq: Signal,
+  phaseMod: Signal = 0,
+  level: Signal = 1,
+  feedbackAmt: Signal = 0,
+  sync: Signal = 0,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const inc = clamp(safeNum(freq, 0) / sr, 0, 0.49);
+  const pm = clamp(safeNum(phaseMod, 0), -64, 64);
+  const lvl = clamp(safeNum(level, 1), 0, 16);
+  const fb = clamp(safeNum(feedbackAmt, 0), 0, 4);
+  const syncEdge = risingEdge(sync);
+
+  const state = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+    const basePhase = select(syncEdge > 0.5, 0, prev[0]);
+    const pRaw = basePhase + inc;
+    const pNext = pRaw - Math.floor(pRaw);
+    const fbAvg = 0.5 * (prev[1] + prev[2]);
+    const raw = Math.sin(2 * Math.PI * pNext + pm + fb * fbAvg);
+    return bus(pNext, raw, prev[1]);
+  });
+
+  return state[1] * lvl;
+}
+
+/**
+ * Clean-room 4-operator FM synthesizer voice compatible with `poly(voices, voiceFn)`
+ * and `monoVoice()`, supporting 8 canonical routing algorithms (`0..7`), per-operator
+ * ratios, detune, levels, ADSR envelopes, and operator-1 self-feedback.
+ */
+export function fm4Voice(voice: VoiceSignals, opts?: Fm4VoiceOpts): SignalBus<2> {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const br = clamp(safeNum(opts?.bendRange ?? 2, 2), 0, 24);
+  const bendRatio = Math.pow(2, (safeNum(voice.bend, 0) * br) / 12);
+  const modRatio = octavesToRatio(safeNum(opts?.pitchOctaves ?? 0, 0));
+  const baseFreq = clamp(
+    safeNum(voice.freq, 261.6255653005986) * bendRatio * modRatio,
+    10,
+    20000,
+  );
+  const vel = clamp(safeNum(voice.velocity, 0), 0, 1);
+
+  const alg = clamp(Math.floor(safeNum(opts?.algorithm ?? 0, 0) + 0.5), 0, 7);
+  const fb = clamp(safeNum(opts?.feedback ?? 0, 0), 0, 4);
+
+  const r1 = clamp(safeNum(opts?.op1?.ratio ?? 1, 1), 0.125, 16);
+  const r2 = clamp(safeNum(opts?.op2?.ratio ?? 2, 2), 0.125, 16);
+  const r3 = clamp(safeNum(opts?.op3?.ratio ?? 3, 3), 0.125, 16);
+  const r4 = clamp(safeNum(opts?.op4?.ratio ?? 1, 1), 0.125, 16);
+
+  const d1 = clamp(safeNum(opts?.op1?.detuneHz ?? 0, 0), -100, 100);
+  const d2 = clamp(safeNum(opts?.op2?.detuneHz ?? 0, 0), -100, 100);
+  const d3 = clamp(safeNum(opts?.op3?.detuneHz ?? 0, 0), -100, 100);
+  const d4 = clamp(safeNum(opts?.op4?.detuneHz ?? 0, 0), -100, 100);
+
+  const l1 = clamp(safeNum(opts?.op1?.level ?? 1.5, 1.5), 0, 16);
+  const l2 = clamp(safeNum(opts?.op2?.level ?? 1.2, 1.2), 0, 16);
+  const l3 = clamp(safeNum(opts?.op3?.level ?? 1.0, 1.0), 0, 16);
+  const l4 = clamp(safeNum(opts?.op4?.level ?? 1.0, 1.0), 0, 16);
+
+  const e1 = adsr(
+    voice.gate,
+    opts?.op1?.attackMs ?? 5,
+    opts?.op1?.decayMs ?? 200,
+    opts?.op1?.sustain ?? 0.3,
+    opts?.op1?.releaseMs ?? 250,
+    voice.trigger,
+  );
+  const e2 = adsr(
+    voice.gate,
+    opts?.op2?.attackMs ?? 5,
+    opts?.op2?.decayMs ?? 240,
+    opts?.op2?.sustain ?? 0.35,
+    opts?.op2?.releaseMs ?? 250,
+    voice.trigger,
+  );
+  const e3 = adsr(
+    voice.gate,
+    opts?.op3?.attackMs ?? 5,
+    opts?.op3?.decayMs ?? 280,
+    opts?.op3?.sustain ?? 0.4,
+    opts?.op3?.releaseMs ?? 250,
+    voice.trigger,
+  );
+  const e4 = adsr(
+    voice.gate,
+    opts?.op4?.attackMs ?? 5,
+    opts?.op4?.decayMs ?? 300,
+    opts?.op4?.sustain ?? 0.7,
+    opts?.op4?.releaseMs ?? 300,
+    voice.trigger,
+  );
+
+  const is0 = alg < 0.5;
+  const is1 = alg >= 0.5 && alg < 1.5;
+  const is2 = alg >= 1.5 && alg < 2.5;
+  const is3 = alg >= 2.5 && alg < 3.5;
+  const is4 = alg >= 3.5 && alg < 4.5;
+  const is5 = alg >= 4.5 && alg < 5.5;
+  const is6 = alg >= 5.5 && alg < 6.5;
+
+  const f1 = clamp(baseFreq * r1 + d1, 0, sr * 0.45);
+  const f2 = clamp(baseFreq * r2 + d2, 0, sr * 0.45);
+  const f3 = clamp(baseFreq * r3 + d3, 0, sr * 0.45);
+  const f4 = clamp(baseFreq * r4 + d4, 0, sr * 0.45);
+
+  const o1 = fm4Operator(f1, 0, l1 * e1, fb, voice.trigger);
+  const pm2 = select(is0 || is3 || is4 || is5 || is6, o1, 0);
+  const o2 = fm4Operator(f2, pm2, l2 * e2, 0, voice.trigger);
+  const pm3 = select(is0 || is2, o2, select(is1, o1 + o2, select(is5, o1, 0)));
+  const o3 = fm4Operator(f3, pm3, l3 * e3, 0, voice.trigger);
+  const pm4 = select(
+    is0 || is1 || is4,
+    o3,
+    select(is2, o1 + o3, select(is3, o2 + o3, select(is5, o1, 0))),
+  );
+  const o4 = fm4Operator(f4, pm4, l4 * e4, 0, voice.trigger);
+
+  const mixed = select(
+    alg < 3.5,
+    o4,
+    select(
+      is4,
+      0.5 * (o2 + o4),
+      select(is5 || is6, (o2 + o3 + o4) / 3, 0.25 * (o1 + o2 + o3 + o4)),
+    ),
+  );
+  const out = clamp(mixed, -4, 4) * (0.2 + 0.8 * vel) * 0.7;
+  return bus(out, out);
+}

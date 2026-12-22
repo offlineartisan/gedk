@@ -1,0 +1,311 @@
+{
+  "codes": [
+    { "code": "angle-bracket-type-assertion", "category": "syntax", "detail": "Angle-bracket type assertion `<T>expr` is invalid in TSX; use `expr as T`." },
+    { "code": "unsupported-entry-extension", "category": "discovery", "detail": "Only `.gedk` is supported as a gedk source extension (ADR 0010)." },
+    { "code": "legacy-import-extension", "category": "discovery", "detail": "Importing legacy `.fxui` / `.ts` / `.tsx` extensions is rejected." },
+    { "code": "entry-not-found", "category": "discovery", "detail": "Requested entry module could not be loaded." },
+    { "code": "entry-requires-create-plugin", "category": "entry", "detail": "Every compiled entry module must default-export `createPlugin(Root, { name, ... })` (ADR 0011)." },
+    { "code": "create-plugin-props-must-be-object", "category": "entry", "detail": "The second argument of `createPlugin(Root, props)` must be an object literal of plug-in props." },
+    { "code": "jsx-deprecated", "category": "deprecated", "detail": "JSX panels and `createPlugin(<Root ... />)` are deprecated. They still compile, with this warning. Pass the root as `createPlugin(Root, { name, ... })`, and write a device's panel as a Rust gedk view in `<entry>.panel.rs`." },
+    { "code": "create-plugin-root-must-be-component", "category": "entry", "detail": "`createPlugin` root element must be a user-defined component, not a built-in layout primitive." },
+    { "code": "create-plugin-with-render", "category": "entry", "detail": "Combining `createPlugin` with legacy `export function render()` is rejected." },
+    { "code": "create-plugin-missing-dsp", "category": "entry", "detail": "Plug-in entry declares audio channels without a valid DSP binding." },
+    { "code": "missing-plugin-name", "category": "entry", "detail": "Root component passed to `createPlugin` is missing the required `name` prop." },
+    { "code": "conflicting-audio-layout", "category": "entry", "detail": "`inputs`/`outputs` and `buses` cannot be combined on the root component." },
+    { "code": "invalid-root-dimensions", "category": "ui", "detail": "Root layout container dimensions are invalid or non-constant." },
+    { "code": "invalid-scope-segment", "category": "params", "detail": "Parameter or namespace segment does not match `^[a-zA-Z0-9_-]+$` (1..=64 chars)." },
+    { "code": "dynamic-scope-id", "category": "params", "detail": "`<Namespace id>` or `useScope(id)` requires a compile-time constant string." },
+    { "code": "invalid-scope-parent", "category": "params", "detail": "Invalid `parent` passed to `useScope`." },
+    { "code": "empty-derived-param-id", "category": "params", "detail": "Parameter `name` produced an empty ASCII slug when `id` was omitted." },
+    { "code": "param-wire-id-reserved", "category": "params", "detail": "31-bit wire ID hash of `param.id` falls inside VST3's reserved MIDI CC range." },
+    { "code": "use-param-in-dynamic-context", "category": "hooks", "detail": "`useParam` cannot be called inside runtime conditionals or loops." },
+    { "code": "use-param-in-imperative", "category": "hooks", "detail": "`useParam` must be called inside a declarative UI component or custom hook." },
+    { "code": "recursive-ui-hook", "category": "hooks", "detail": "Cyclic recursion across custom `use[A-Z]*` hooks is rejected." },
+    { "code": "dynamic-hook-return", "category": "hooks", "detail": "Custom declarative hook cannot return conditionally." },
+    { "code": "dsp-in-dynamic-context", "category": "dsp", "detail": "`useDsp` cannot be called inside runtime conditionals or loops." },
+    { "code": "dsp-in-imperative", "category": "dsp", "detail": "`useDsp` must be called inside a declarative component." },
+    { "code": "multiple-use-dsp", "category": "dsp", "detail": "A plug-in may register at most one `useDsp` processor." },
+    { "code": "dsp-param-not-automatable", "category": "dsp", "detail": "Non-automatable UI state cannot be passed into `useDsp` `params`." },
+    { "code": "host-context-in-ui", "category": "dsp", "detail": "Reading `host.*` directly in UI code is rejected; publish via `useDsp` `signals` and `useSignal`." },
+    { "code": "use-signal-without-dsp", "category": "dsp", "detail": "`useSignal` requires an active `useDsp` processor." },
+    { "code": "invalid-signal-ref", "category": "dsp", "detail": "Argument to `useSignal` is not a valid `SignalRef`." },
+    { "code": "unknown-dsp-signal", "category": "dsp", "detail": "Referenced signal key is not published by `useDsp`." },
+    { "code": "invalid-subscribe-option", "category": "dsp", "detail": "Invalid or conflicting `useSignal` subscription options." },
+    { "code": "subscribed-signal-readonly", "category": "dsp", "detail": "Values returned by `useSignal` are read-only." },
+    { "code": "subscribed-buffer-readonly", "category": "dsp", "detail": "`SubscribedBuffer` slots are read-only." },
+    { "code": "midi-in-dynamic-context", "category": "midi", "detail": "`useMidi` cannot be called inside runtime conditionals or loops." },
+    { "code": "midi-in-imperative", "category": "midi", "detail": "`useMidi` must be called inside a declarative component." },
+    { "code": "multiple-use-midi", "category": "midi", "detail": "A plug-in may register at most one `useMidi` processor." },
+    { "code": "midi-fanout-exceeded", "category": "midi", "detail": "`useMidi` output array exceeds `MAX_MIDI_FANOUT` (8)." },
+    { "code": "midi-loop-not-supported", "category": "midi", "detail": "Loops are rejected inside `useMidi` processors." },
+    { "code": "midi-ui-state", "category": "midi", "detail": "Non-automatable UI state cannot be captured by `useMidi`." },
+    { "code": "midi-invalid-other", "category": "midi", "detail": "Opaque `\"other\"` MIDI events cannot be synthesized; only inspected, forwarded, or dropped." },
+    { "code": "midi-unsupported-primitive", "category": "midi", "detail": "Unsupported construct inside `useMidi`." },
+    { "code": "persisted-state-in-dynamic-context", "category": "persisted-state", "detail": "`usePersistedState` cannot be called inside runtime conditionals or loops." },
+    { "code": "persisted-state-in-dsp-params", "category": "persisted-state", "detail": "`usePersistedState` values cannot be passed into `useDsp` `params`." },
+    { "code": "invalid-persisted-state-initial", "category": "persisted-state", "detail": "Unsupported initial value type for `usePersistedState`." },
+    { "code": "persisted-state-key-too-long", "category": "persisted-state", "detail": "Resolved `usePersistedState` key exceeds `MAX_PERSISTED_STATE_KEY_BYTES` (4096)." },
+    { "code": "persisted-array-length-mismatch", "category": "persisted-state", "detail": "Persisted `readonly number[]` update length does not match its fixed declared length." },
+    { "code": "persisted-array-readonly", "category": "persisted-state", "detail": "Persisted `readonly number[]` elements cannot be mutated in place." },
+    { "code": "audio-asset-not-found", "category": "audio-asset", "detail": "Audio asset path could not be loaded." },
+    { "code": "audio-asset-invalid-path", "category": "audio-asset", "detail": "`useAudioAsset` path must be a compile-time string literal." },
+    { "code": "audio-asset-invalid-args", "category": "audio-asset", "detail": "Invalid arguments passed to `useAudioAsset`." },
+    { "code": "audio-asset-invalid-options", "category": "audio-asset", "detail": "Invalid options object passed to `useAudioAsset`." },
+    { "code": "use-audio-asset-in-dynamic-context", "category": "audio-asset", "detail": "`useAudioAsset` cannot be called inside runtime conditionals or loops." },
+    { "code": "use-audio-asset-in-imperative", "category": "audio-asset", "detail": "`useAudioAsset` must be called inside a declarative component." },
+    { "code": "unimported-ui-primitive", "category": "ui", "detail": "UI primitive must be explicitly imported from `\"studio-ui-react\"` (ADR 0011)." },
+    { "code": "unknown-studio-export", "category": "ui", "detail": "Unknown symbol imported from `\"studio-ui-react\"`." },
+    { "code": "unknown-token-export", "category": "ui", "detail": "Unknown symbol imported from `\"studio-tokens\"`." },
+    { "code": "unknown-jsfx-export", "category": "jsfx-escape-hatch", "detail": "Unknown symbol imported from `\"gedk/jsfx\"`." },
+    { "code": "jsfx-panel-jsfx-only", "category": "jsfx-escape-hatch", "detail": "`<JSFXPanel>` compiles exclusively with `--target jsfx`." },
+    { "code": "jsfx-panel-in-dynamic-context", "category": "jsfx-escape-hatch", "detail": "`<JSFXPanel>` cannot be rendered conditionally." },
+    { "code": "jsfx-component-outside-panel", "category": "jsfx-escape-hatch", "detail": "`<JSFXSlider>`, `<JSFXSelect>`, and `<JSFXMeter>` may only appear inside `<JSFXPanel>`." },
+    { "code": "jsfx-component-in-dynamic-context", "category": "jsfx-escape-hatch", "detail": "`\"gedk/jsfx\"` components cannot be rendered conditionally." },
+    { "code": "invalid-jsfx-param", "category": "jsfx-escape-hatch", "detail": "`param` prop on `<JSFXSlider>` / `<JSFXSelect>` must bind to a `useParam` handle." },
+    { "code": "jsfx-slider-choice-param", "category": "jsfx-escape-hatch", "detail": "Choice parameters must use `<JSFXSelect>`, not `<JSFXSlider>`." },
+    { "code": "jsfx-select-range-param", "category": "jsfx-escape-hatch", "detail": "Range parameters must use `<JSFXSlider>`, not `<JSFXSelect>`." },
+    { "code": "unknown-name", "category": "resolution", "detail": "Identifier is not declared in scope." },
+    { "code": "unsupported-math", "category": "math", "detail": "Unsupported `Math.*` member." },
+    { "code": "do-while-not-supported", "category": "syntax", "detail": "`do { ... } while (...)` is not supported." },
+    { "code": "unsupported-state-updater-statement", "category": "ui", "detail": "Unsupported statement inside a `useState`/`usePersistedState` updater." },
+    { "code": "retired-define-effect", "category": "retired", "detail": "Imperative `defineEffect` was retired in ADR 0011." },
+    { "code": "retired-define-slider", "category": "retired", "detail": "Imperative `defineSlider` was retired in ADR 0011." },
+    { "code": "retired-define-buffer", "category": "retired", "detail": "Imperative `defineBuffer` was retired in ADR 0011." },
+    { "code": "retired-define-config", "category": "retired", "detail": "Imperative `defineConfig` was retired in ADR 0011." },
+    { "code": "retired-pins-by-config", "category": "retired", "detail": "Imperative `pinsByConfig` was retired in ADR 0011." },
+    { "code": "retired-define-resource", "category": "retired", "detail": "Imperative `defineResource` was retired in ADR 0011." },
+    { "code": "retired-render-export", "category": "retired", "detail": "`export function render()` was retired in ADR 0011." },
+    { "code": "retired-dsp-component", "category": "retired", "detail": "`<Dsp>` component was retired in ADR 0011." },
+    { "code": "retired-section-hook", "category": "retired", "detail": "Imperative JSFX section hooks (`init`/`slider`/`block`/`sample`/`serialize`/`gfx`) were retired in ADR 0011." },
+    { "code": "retired-class", "category": "retired", "detail": "`class` and `new` were retired in ADR 0011." },
+    { "code": "retired-pointer", "category": "retired", "detail": "`pointer` / `Pointer` was retired in ADR 0011." },
+    { "code": "retired-spl", "category": "retired", "detail": "Imperative `spl*` channel globals were retired in ADR 0011." },
+    { "code": "retired-reg", "category": "retired", "detail": "Shared `reg00`..`reg99` registers were retired in ADR 0011." },
+    { "code": "retired-gmem", "category": "retired", "detail": "Shared `gmem` memory was retired in ADR 0011." },
+    { "code": "retired-global", "category": "retired", "detail": "`_global` namespace was retired in ADR 0011." },
+    { "code": "retired-sliders", "category": "retired", "detail": "Legacy `sliders[]` / `slider*` helpers were retired in ADR 0011." },
+    { "code": "retired-slider-prop", "category": "retired", "detail": "Legacy `slider=` / `typeSlider=` JSX props were retired in ADR 0011." },
+    { "code": "retired-samples", "category": "retired", "detail": "Legacy `samples[]` array was retired in ADR 0011." },
+    { "code": "retired-gfx-builtin", "category": "retired", "detail": "Imperative `gfx_*` and `mouse_*` globals were retired in ADR 0011." },
+    { "code": "retired-canvas-viewport", "category": "retired", "detail": "Legacy `<Canvas viewport>` prop was retired in ADR 0011." },
+    { "code": "retired-canvas-ondraw", "category": "retired", "detail": "Legacy `<Canvas onDraw>` signature was retired in ADR 0011." },
+    { "code": "retired-file-io", "category": "retired", "detail": "Imperative `file_*` functions were retired in ADR 0011." },
+    { "code": "retired-pdc-global", "category": "retired", "detail": "Imperative `pdc_*` globals were retired in ADR 0011." },
+    { "code": "retired-ext-global", "category": "retired", "detail": "Imperative `ext_*` globals were retired in ADR 0011." },
+    { "code": "retired-imperative-midi", "category": "retired", "detail": "Imperative `midirecv*`/`midisend*`/`midisyx`/`midi_bus` were retired in ADR 0011." },
+    { "code": "retired-imperative-spectral", "category": "retired", "detail": "Imperative `fft*`/`mdct*` functions were retired in ADR 0011." },
+    { "code": "retired-host-global", "category": "retired", "detail": "Bare writable JSFX host globals (`srate`, `tempo`, etc.) were retired in ADR 0011." },
+    { "code": "retired-host-state-fn", "category": "retired", "detail": "`host_state_number`/`host_state_string` were retired in ADR 0011." },
+    { "code": "retired-eel2-math", "category": "retired", "detail": "Unprefixed EEL2 math globals were retired in ADR 0011." },
+    { "code": "retired-eel2-builtin", "category": "retired", "detail": "Imperative EEL2 built-ins were retired in ADR 0011." },
+    { "code": "retired-ambient-ui-primitive", "category": "retired", "detail": "Ambient unimported UI primitives were retired in ADR 0011." },
+    { "code": "define-meter-removed", "category": "retired", "detail": "`defineMeter` was replaced by `useDsp` `signals` and `useSignal`." },
+    { "code": "define-display-buffer-removed", "category": "retired", "detail": "`defineDisplayBuffer` was replaced by `ringBuffer`/`indexedBuffer` and `useSignal`." }
+  ],
+  "retiredSymbolRules": [
+    {
+      "match": { "kind": "numberedPrefix", "prefix": "spl" },
+      "code": "retired-spl",
+      "message": "`{name}` has been removed; process audio channels through `SignalBus<N>` parameters in a `useDsp(processFn, params)` processor"
+    },
+    {
+      "match": { "kind": "fixedDigitsPrefix", "prefix": "reg", "digits": 2 },
+      "code": "retired-reg",
+      "message": "`{name}` has been removed; keep state local to a plug-in with `useParam`, `useState`, `useRef`, `usePersistedState`, or functional DSP state (`z1`, `feedback`, `delay`)"
+    },
+    {
+      "match": { "kind": "prefix", "prefix": "gfx_" },
+      "code": "retired-gfx-builtin",
+      "message": "`{name}` has been removed; `gedk build` entries have no panel, and a device's panel is a Rust gedk view in `<entry>.panel.rs`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["mouse_x", "mouse_y", "mouse_cap", "mouse_wheel", "mouse_hwheel"] },
+      "code": "retired-gfx-builtin",
+      "message": "`{name}` has been removed; `gedk build` entries have no panel, and a device's panel is a Rust gedk view in `<entry>.panel.rs`"
+    },
+    {
+      "match": { "kind": "prefix", "prefix": "file_" },
+      "code": "retired-file-io",
+      "message": "`{name}` has been removed; use `usePersistedState(key, initial)` for saved UI state or `useAudioAsset(path, opts)` + `audioTable(...)` for audio assets"
+    },
+    {
+      "match": { "kind": "prefix", "prefix": "pdc_" },
+      "code": "retired-pdc-global",
+      "message": "`{name}` has been removed; return `{ output, report: { latencySamples } }` from your `useDsp` processor"
+    },
+    {
+      "match": { "kind": "exact", "names": ["ext_tail_size"] },
+      "code": "retired-ext-global",
+      "message": "`ext_tail_size` has been removed; return `{ output, report: { tailSamples } }` from your `useDsp` processor"
+    },
+    {
+      "match": { "kind": "exact", "names": ["ext_gr_meter"] },
+      "code": "retired-ext-global",
+      "message": "`ext_gr_meter` has been removed; return `{ output, report: { gainReductionDb } }` from your `useDsp` processor"
+    },
+    {
+      "match": { "kind": "prefix", "prefix": "ext_" },
+      "code": "retired-ext-global",
+      "message": "`{name}` has been removed; host lifecycle, denormals, and MIDI routing are managed automatically by declarative `gedk`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["defineEffect"] },
+      "code": "retired-define-effect",
+      "message": "`defineEffect` has been removed; default-export `createPlugin(Root, { name: \"...\", inputs: [...], outputs: [...] })` from `\"gedk/std\"`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["defineSlider"] },
+      "code": "retired-define-slider",
+      "message": "`defineSlider` has been removed; declare parameters inside a component with `useParam({ id, name, ... })` imported from `\"gedk/std\"`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["defineBuffer"] },
+      "code": "retired-define-buffer",
+      "message": "`defineBuffer` has been removed; use `delay`, `rdtable`, `ringBuffer`, `indexedBuffer`, `fftMagnitude`, or `useAudioAsset`/`audioTable` in declarative DSP"
+    },
+    {
+      "match": { "kind": "exact", "names": ["defineConfig"] },
+      "code": "retired-define-config",
+      "message": "`defineConfig` has been removed; use a choice `useParam({ id, name, choices: [...] })` for runtime modes or the root `buses` prop for multi-bus routing"
+    },
+    {
+      "match": { "kind": "exact", "names": ["pinsByConfig"] },
+      "code": "retired-pins-by-config",
+      "message": "`pinsByConfig` has been removed; declare static `inputs`/`outputs` or `buses` props on the `createPlugin(...)` root component"
+    },
+    {
+      "match": { "kind": "exact", "names": ["defineResource"] },
+      "code": "retired-define-resource",
+      "message": "`defineResource` has been removed; load audio files with `useAudioAsset(path, opts)` and `audioTable(asset, frame, channel?)` from `\"gedk/std\"`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["pointer"] },
+      "code": "retired-pointer",
+      "message": "`pointer` has been removed; use `delay`, `rdtable`, `ringBuffer`, `indexedBuffer`, or `audioTable` instead of raw memory pointers"
+    },
+    {
+      "match": { "kind": "exact", "names": ["gmem"] },
+      "code": "retired-gmem",
+      "message": "`gmem` has been removed; keep state local to a plug-in with `useParam`, `useState`, `useRef`, `usePersistedState`, or functional DSP state (`z1`, `feedback`, `delay`)"
+    },
+    {
+      "match": { "kind": "exact", "names": ["_global"] },
+      "code": "retired-global",
+      "message": "`_global` has been removed; keep state local to a plug-in with `useParam`, `useState`, `useRef`, `usePersistedState`, or functional DSP state (`z1`, `feedback`, `delay`)"
+    },
+    {
+      "match": { "kind": "exact", "names": ["sliders"] },
+      "code": "retired-sliders",
+      "message": "`sliders[]` has been removed; access parameters through handles returned by `useParam(...)` (`param.value`) from `\"gedk/std\"`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["samples"] },
+      "code": "retired-samples",
+      "message": "`samples[]` has been removed; access audio channels by index on `SignalBus<N>` inside a `useDsp(processFn, params)` processor"
+    },
+    {
+      "match": { "kind": "exact", "names": ["sliderchange", "slider_show", "slider_automate", "slider_next_chg", "strcpy_fromslider"] },
+      "code": "retired-sliders",
+      "message": "`{name}` has been removed; declare parameters with `useParam(...)` and write `param.value` in UI event handlers"
+    },
+    {
+      "match": { "kind": "exact", "names": ["midirecv", "midisend", "midirecv_buf", "midisend_buf", "midisyx", "midirecv_str", "midisend_str", "midi_bus"] },
+      "code": "retired-imperative-midi",
+      "message": "`{name}` has been removed; use `useMidi(midiFn, params)` from `\"gedk/std\"` for MIDI-to-MIDI processing or functional MIDI signals (`midiGate()`, `midiNote()`, etc.) inside `useDsp`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["fft", "ifft", "fft_real", "ifft_real", "fft_permute", "fft_ipermute", "convolve_c", "mdct", "imdct"] },
+      "code": "retired-imperative-spectral",
+      "message": "`{name}` has been removed; use functional `fftMagnitude(signal, { size, ... })` imported from `\"gedk/std\"` inside `useDsp`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["srate"] },
+      "code": "retired-host-global",
+      "message": "`srate` has been removed; use read-only `host.sampleRate` imported from `\"gedk/std\"` inside functional DSP"
+    },
+    {
+      "match": { "kind": "exact", "names": ["samplesblock"] },
+      "code": "retired-host-global",
+      "message": "`samplesblock` has been removed; use read-only `host.blockSize` imported from `\"gedk/std\"` inside functional DSP"
+    },
+    {
+      "match": { "kind": "exact", "names": ["tempo"] },
+      "code": "retired-host-global",
+      "message": "`tempo` has been removed; use read-only `host.tempo` imported from `\"gedk/std\"` inside functional DSP"
+    },
+    {
+      "match": { "kind": "exact", "names": ["play_state"] },
+      "code": "retired-host-global",
+      "message": "`play_state` has been removed; use read-only `host.playState` imported from `\"gedk/std\"` inside functional DSP"
+    },
+    {
+      "match": { "kind": "exact", "names": ["play_position"] },
+      "code": "retired-host-global",
+      "message": "`play_position` has been removed; use read-only `host.playPosition` imported from `\"gedk/std\"` inside functional DSP"
+    },
+    {
+      "match": { "kind": "exact", "names": ["beat_position"] },
+      "code": "retired-host-global",
+      "message": "`beat_position` has been removed; use read-only `host.beatPosition` imported from `\"gedk/std\"` inside functional DSP"
+    },
+    {
+      "match": { "kind": "exact", "names": ["ts_num"] },
+      "code": "retired-host-global",
+      "message": "`ts_num` has been removed; use read-only `host.timeSigNum` imported from `\"gedk/std\"` inside functional DSP"
+    },
+    {
+      "match": { "kind": "exact", "names": ["ts_denom"] },
+      "code": "retired-host-global",
+      "message": "`ts_denom` has been removed; use read-only `host.timeSigDenom` imported from `\"gedk/std\"` inside functional DSP"
+    },
+    {
+      "match": { "kind": "exact", "names": ["num_ch", "trigger"] },
+      "code": "retired-host-global",
+      "message": "`{name}` has been removed; declare channel layouts statically via `inputs`/`outputs`/`buses` and use `useParam` / `host.*`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["host_state_number", "host_state_string"] },
+      "code": "retired-host-state-fn",
+      "message": "`{name}` has been removed; use `useHostState(key, defaultValue)` imported from `\"gedk/std\"`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["sin", "cos", "tan", "asin", "acos", "atan", "atan2", "sqrt", "pow", "exp", "log", "log10", "abs", "min", "max", "sign", "floor", "ceil"] },
+      "code": "retired-eel2-math",
+      "message": "unprefixed EEL2 math function `{name}` has been removed; use `Math.{name}(...)`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["sqr"] },
+      "code": "retired-eel2-math",
+      "message": "unprefixed EEL2 math function `sqr` has been removed; use `x * x` or `Math.pow(x, 2)`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["invsqrt"] },
+      "code": "retired-eel2-math",
+      "message": "unprefixed EEL2 math function `invsqrt` has been removed; use `1 / Math.sqrt(x)`"
+    },
+    {
+      "match": { "kind": "exact", "names": ["rand"] },
+      "code": "retired-eel2-math",
+      "message": "unprefixed EEL2 math function `rand` has been removed; use `Math.random()` in UI or `noiseOsc()` from `\"gedk/std\"` in DSP"
+    },
+    {
+      "match": {
+        "kind": "exact",
+        "names": [
+          "memcpy", "memset", "mem_multiply_sum", "mem_set_values", "mem_get_values",
+          "freembuf", "__memtop", "stack_push", "stack_pop", "stack_peek", "stack_exch",
+          "atomic_setifequal", "atomic_exch", "atomic_add", "atomic_set", "atomic_get",
+          "handleOf", "stringAt", "sprintf", "strcat", "strcpy", "strcmp", "stricmp",
+          "strncmp", "strnicmp", "strncpy", "strncat", "strcpy_from", "strcpy_substr",
+          "strlen", "str_getchar", "str_setchar", "str_setlen", "str_delsub",
+          "str_insert", "match", "matchi", "time", "time_precise", "get_host_numchan",
+          "set_host_numchan", "export_buffer_to_project", "get_pinmapper_flags",
+          "set_pinmapper_flags", "get_pin_mapping", "set_pin_mapping",
+          "get_host_placement"
+        ]
+      },
+      "code": "retired-eel2-builtin",
+      "message": "imperative EEL2 built-in `{name}` has been removed; use standard TypeScript expressions, `Math.*`, template literals, `String.prototype.charCodeAt`, or declarative `\"gedk/std\"` helpers"
+    }
+  ]
+}

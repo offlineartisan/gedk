@@ -1,0 +1,1710 @@
+{
+  "cases": [
+    {
+      "id": "std-math-slew-smoothstep-hermite-wrap-safediv-ratescaled-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { hermite, rateScaledCoef, safeDiv, slew, smoothStep, wrap } from \"gedk/std/math\";\nfunction MathExactProbe() {\n  useDsp((input: SignalBus<5>): SignalBus<6> => {\n    const sOut = slew(input[0], 12000, 24000);\n    const smOut = smoothStep(input[1]);\n    const hOut = hermite(1, 0, 1, 4, input[2]);\n    const wOut = wrap(input[3], 0, 1);\n    const dOut = safeDiv(6, input[4], -9, 1e-12);\n    const rOut = rateScaledCoef(input[2], 24000);\n    return bus(sOut, smOut, hOut, wOut, dOut, rOut);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<MathExactProbe name=\"MathExactProbe\" inputs={[\"S\", \"SM\", \"T\", \"W\", \"D\"]} outputs={[\"S\", \"SM\", \"H\", \"W\", \"D\", \"R\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          -0.25,
+          -0.25,
+          -0.25
+        ],
+        [
+          -1.5,
+          -0.01,
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          1.0,
+          1.5
+        ],
+        [
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          1.0,
+          0.0,
+          0.75,
+          1.0
+        ],
+        [
+          -1.25,
+          -0.25,
+          -1e-17,
+          0.0,
+          0.25,
+          1.0,
+          1.25,
+          2.75
+        ],
+        [
+          2.0,
+          -3.0,
+          0.0,
+          1e-15,
+          -1e-15,
+          0.5,
+          4.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.25,
+          0.5,
+          0.75,
+          1.0,
+          1.0,
+          0.5,
+          0.0,
+          -0.25
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.15625,
+          0.5,
+          0.84375,
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0625,
+          0.25,
+          0.5625,
+          1.0,
+          0.0,
+          0.5625,
+          1.0
+        ],
+        [
+          0.75,
+          0.75,
+          0.0,
+          0.0,
+          0.25,
+          0.0,
+          0.25,
+          0.75
+        ],
+        [
+          3.0,
+          -2.0,
+          -9.0,
+          -9.0,
+          -9.0,
+          12.0,
+          1.5,
+          -9.0
+        ],
+        [
+          0.0,
+          0.1339745962155614,
+          0.2928932188134524,
+          0.5,
+          1.0,
+          0.0,
+          0.5,
+          1.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-math-wrap-range-and-degenerate-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp, wrap } from \"gedk/std\";\nfunction WrapRangeProbe() {\n  useDsp((input: SignalBus<1>): SignalBus<2> => {\n    const mod12 = wrap(input[0], 0, 12);\n    const degen = wrap(input[0], 10, 10);\n    return bus(mod12, degen);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<WrapRangeProbe name=\"WrapRangeProbe\" inputs={[\"X\"]} outputs={[\"M12\", \"Deg\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          -13.0,
+          -1.0,
+          0.0,
+          12.0,
+          15.0,
+          24.5
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          11.0,
+          11.0,
+          0.0,
+          0.0,
+          3.0,
+          0.5
+        ],
+        [
+          10.0,
+          10.0,
+          10.0,
+          10.0,
+          10.0,
+          10.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-math-slew-and-ratescaled-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, feedback, rateScaledCoef, slew, useDsp } from \"gedk/std\";\nfunction MathMultiSr() {\n  useDsp((input: SignalBus<1>): SignalBus<2> => {\n    const s = slew(input[0], 100);\n    const c = rateScaledCoef(0.6321205588285577, 200);\n    const y = feedback((prev: Signal): Signal => prev + c * (input[0] - prev));\n    return bus(s, y);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<MathMultiSr name=\"MathMultiSr\" inputs={[\"In\"]} outputs={[\"Slew\", \"Pole\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 20.0,
+        "channels": [
+          {
+            "kind": "step",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.805,
+            "max": 0.83
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.78,
+            "max": 0.84
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-math-adversarial-all-finite",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, hermite, rateScaledCoef, safeDiv, slew, smoothStep, useDsp, useParam, wrap } from \"gedk/std\";\nfunction MathAdv() {\n  const a = useParam({ id: \"a\", name: \"A\", default: 0.5, min: -10, max: 10, step: 0.01 });\n  const b = useParam({ id: \"b\", name: \"B\", default: 1.0, min: -10, max: 10, step: 0.01 });\n  useDsp((input: SignalBus<1>, p: { a: Signal; b: Signal }): SignalBus<6> =>\n    bus(\n      slew(input[0], p.a, p.b),\n      smoothStep(p.a),\n      hermite(p.a, p.b, input[0], p.a, p.b),\n      wrap(input[0], p.a, p.b),\n      safeDiv(p.a, p.b, p.a, p.b),\n      rateScaledCoef(p.a, p.b),\n    ),\n    { a, b },\n  );\n  return <Box width={100} height={80}><Knob param={a} /><Knob param={b} /></Box>;\n}\nexport default createPlugin(<MathAdv name=\"MathAdv\" inputs={[\"In\"]} outputs={[\"S\", \"SM\", \"H\", \"W\", \"D\", \"R\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "a": "NaN",
+        "b": "Infinity"
+      },
+      "paramScript": [
+        {
+          "frame": 0,
+          "param": "a",
+          "value": "NaN"
+        },
+        {
+          "frame": 0,
+          "param": "b",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "a",
+          "value": "Infinity"
+        },
+        {
+          "frame": 16,
+          "param": "b",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "a",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 32,
+          "param": "b",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "a",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "b",
+          "value": -1000000000.0
+        }
+      ],
+      "stimulus": {
+        "frames": 64,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 500.0,
+            "amplitude": 0.8
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-combinators-oversample2x-impulse-step-nyquist-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { oversample2x } from \"gedk/std/combinators\";\nfunction Os2xLinearProbe() {\n  useDsp((input: SignalBus<3>): SignalBus<3> => {\n    const pass = oversample2x((x: Signal): Signal => x);\n    const pass2 = oversample2x((x: Signal): Signal => x);\n    const pass3 = oversample2x((x: Signal): Signal => x);\n    return bus(pass(input[0]), pass2(input[1]), pass3(input[2]));\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<Os2xLinearProbe name=\"Os2xLinearProbe\" inputs={[\"Imp\", \"Step\", \"Nyq\"]} outputs={[\"Imp\", \"Step\", \"Nyq\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          1.0,
+          -1.0,
+          1.0,
+          -1.0,
+          1.0,
+          -1.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          -0.03125,
+          0.53125,
+          0.53125,
+          -0.03125,
+          0.0,
+          0.0
+        ],
+        [
+          -0.03125,
+          0.5,
+          1.03125,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          -0.03125,
+          0.5625,
+          -0.03125,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-combinators-oversample2x-nonlinear-multi-sr-and-adversarial",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, oversample2x, tanhClip, useDsp, useParam } from \"gedk/std\";\nfunction Os2xNonlin() {\n  const drive = useParam({ id: \"drive\", name: \"Drive\", default: 1.0, min: 0.1, max: 10.0, step: 0.01 });\n  useDsp((input: SignalBus<1>, p: { drive: Signal }): SignalBus<2> => {\n    const cubic = oversample2x((x: Signal): Signal => x * x * x);\n    const driven = oversample2x((x: Signal): Signal => tanhClip(x * p.drive));\n    return bus(cubic(input[0]), driven(input[0]));\n  }, { drive });\n  return <Box width={80} height={80}><Knob param={drive} /></Box>;\n}\nexport default createPlugin(<Os2xNonlin name=\"Os2xNonlin\" inputs={[\"In\"]} outputs={[\"Cubic\", \"Driven\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "drive": "NaN"
+      },
+      "paramScript": [
+        {
+          "frame": 0,
+          "param": "drive",
+          "value": "NaN"
+        },
+        {
+          "frame": 64,
+          "param": "drive",
+          "value": "Infinity"
+        },
+        {
+          "frame": 128,
+          "param": "drive",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 192,
+          "param": "drive",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 256,
+          "param": "drive",
+          "value": 1000000000.0
+        }
+      ],
+      "stimulus": {
+        "durationMs": 20.0,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 440.0,
+            "amplitude": 0.8
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 0.52,
+          "rms": {
+            "min": 0.27,
+            "max": 0.305
+          },
+          "dcAbsMax": 0.02
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-modulation-edges-samplehold-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { fallingEdge, risingEdge, sampleHold } from \"gedk/std/modulation\";\nfunction EdgeShProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<3> => {\n    const r = risingEdge(input[0]);\n    const f = fallingEdge(input[0]);\n    const sh = sampleHold(input[1], input[0]);\n    return bus(r, f, sh);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<EdgeShProbe name=\"EdgeShProbe\" inputs={[\"Gate\", \"Val\"]} outputs={[\"Rise\", \"Fall\", \"SH\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          10.0,
+          20.0,
+          30.0,
+          40.0,
+          50.0,
+          60.0,
+          70.0,
+          80.0,
+          90.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          30.0,
+          30.0,
+          30.0,
+          30.0,
+          30.0,
+          80.0,
+          80.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-modulation-ease-and-keyframes-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { ease, keyframes } from \"gedk/std/modulation\";\nfunction EaseKfProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<7> => {\n    const t = input[0];\n    const pos = input[1];\n    return bus(\n      ease(t, 0),\n      ease(t, 1),\n      ease(t, 2),\n      ease(t, 3),\n      ease(t, 4),\n      keyframes(pos, [0.0, 1.0, 0.25, 0.75], 0),\n      keyframes(pos, [0.0, 1.0, 0.25, 0.75], 1),\n    );\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<EaseKfProbe name=\"EaseKfProbe\" inputs={[\"T\", \"Pos\"]} outputs={[\"E0\", \"E1\", \"E2\", \"E3\", \"E4\", \"KL\", \"KC\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          1.0
+        ],
+        [
+          0.0,
+          0.08333333333333333,
+          0.3333333333333333,
+          0.6666666666666666,
+          1.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          1.0
+        ],
+        [
+          0.0,
+          0.1464466094067262,
+          0.5,
+          0.8535533905932737,
+          1.0
+        ],
+        [
+          0.0,
+          0.00390625,
+          0.0625,
+          0.31640625,
+          1.0
+        ],
+        [
+          0.0,
+          0.68359375,
+          0.9375,
+          0.99609375,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.25,
+          1.0,
+          0.25,
+          0.75
+        ],
+        [
+          0.0,
+          0.1464466094067262,
+          1.0,
+          0.25,
+          0.75
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-modulation-quantize-pitch-d4-and-hysteresis-cpp-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { hysteresisQuantize, quantizePitch } from \"gedk/std/modulation\";\nfunction QuantProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<4> => {\n    const major = [0, 2, 4, 5, 7, 9, 11];\n    return bus(\n      quantizePitch(input[0], major, 0),\n      quantizePitch(input[0], major, 2),\n      hysteresisQuantize(input[1], 4, 0.25, true),\n      hysteresisQuantize(input[1], 4, 0.25, false),\n    );\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<QuantProbe name=\"QuantProbe\" inputs={[\"Note\", \"Val\"]} outputs={[\"Q0\", \"Q2\", \"HS\", \"HU\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          60.0,
+          60.4,
+          61.6,
+          63.1,
+          71.4,
+          71.6,
+          72.0,
+          -0.2,
+          60.0,
+          72.0
+        ],
+        [
+          0.0,
+          0.24,
+          0.26,
+          0.16,
+          0.09,
+          0.08,
+          0.58,
+          0.6,
+          0.9,
+          1.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          60.0,
+          60.0,
+          62.0,
+          64.0,
+          71.0,
+          72.0,
+          72.0,
+          0.0,
+          60.0,
+          72.0
+        ],
+        [
+          59.0,
+          61.0,
+          62.0,
+          64.0,
+          71.0,
+          71.0,
+          71.0,
+          -1.0,
+          59.0,
+          71.0
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          2.0,
+          2.0,
+          3.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          2.0,
+          2.0,
+          3.0,
+          3.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-modulation-tickclock-above-and-below-sr-exact",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { tickClock } from \"gedk/std/modulation\";\nfunction TickClockProbe() {\n  useDsp((): SignalBus<2> => bus(tickClock(53267), tickClock(11025)));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<TickClockProbe name=\"TickClockProbe\" inputs={[]} outputs={[\"Fast\", \"Slow\"]} />);\n"
+      },
+      "sampleRate": 44100.0,
+      "params": {},
+      "inputs": [],
+      "expectedOutputs": [
+        [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          2.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          2.0,
+          1.0,
+          1.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-modulation-tickclock-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, feedback, useDsp } from \"gedk/std\";\nimport { tickClock } from \"gedk/std/modulation\";\nfunction TickClockMultiSr() {\n  useDsp((): SignalBus<1> => {\n    const t = tickClock(53267);\n    const total = feedback((acc: Signal): Signal => acc + t);\n    return bus(total);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<TickClockMultiSr name=\"TickClockMultiSr\" inputs={[]} outputs={[\"Total\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 10.0,
+        "channels": []
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 535.0,
+          "rms": {
+            "min": 300.0,
+            "max": 315.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-modulation-core-adversarial-all-finite",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp, useParam } from \"gedk/std\";\nimport { ease, fallingEdge, hysteresisQuantize, keyframes, quantizePitch, risingEdge, sampleHold, tickClock } from \"gedk/std/modulation\";\nfunction ModCoreAdv() {\n  const a = useParam({ id: \"a\", name: \"A\", default: 0.5, min: -10, max: 10, step: 0.01 });\n  const b = useParam({ id: \"b\", name: \"B\", default: 1.0, min: -10, max: 10, step: 0.01 });\n  useDsp((input: SignalBus<1>, p: { a: Signal; b: Signal }): SignalBus<8> =>\n    bus(\n      risingEdge(p.a, p.b),\n      fallingEdge(p.a, p.b),\n      sampleHold(p.a, p.b),\n      ease(p.a, p.b),\n      keyframes(p.a, [0, 0.5, 1], p.b),\n      quantizePitch(p.a, [0, 2, 4, 5, 7, 9, 11], p.b),\n      hysteresisQuantize(p.a, p.b, p.a, true),\n      tickClock(p.a),\n    ),\n    { a, b },\n  );\n  return <Box width={100} height={80}><Knob param={a} /><Knob param={b} /></Box>;\n}\nexport default createPlugin(<ModCoreAdv name=\"ModCoreAdv\" inputs={[\"In\"]} outputs={[\"R\", \"F\", \"SH\", \"E\", \"K\", \"QP\", \"HQ\", \"TC\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "a": "NaN",
+        "b": "Infinity"
+      },
+      "paramScript": [
+        {
+          "frame": 0,
+          "param": "a",
+          "value": "NaN"
+        },
+        {
+          "frame": 0,
+          "param": "b",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "a",
+          "value": "Infinity"
+        },
+        {
+          "frame": 16,
+          "param": "b",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "a",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 32,
+          "param": "b",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "a",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "b",
+          "value": -1000000000.0
+        }
+      ],
+      "stimulus": {
+        "frames": 64,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 200.0,
+            "amplitude": 0.5
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-modulation-function-generator-oneshot-and-gated-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { functionGenerator } from \"gedk/std/modulation\";\nfunction FgExactProbe() {\n  useDsp((input: SignalBus<2>): SignalBus<6> => {\n    const oneShot = functionGenerator(0.125, 0.125, 0.5, 0, input[0]);\n    const gated = functionGenerator(0.125, 0.125, 0.5, 1, input[1]);\n    return bus(oneShot[0], oneShot[1], oneShot[2], gated[0], gated[1], gated[2]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<FgExactProbe name=\"FgExactProbe\" inputs={[\"T0\", \"T1\"]} outputs={[\"O0\", \"A0\", \"C0\", \"O1\", \"A1\", \"C1\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.16666666666666666,
+          0.3333333333333333,
+          0.5,
+          0.6666666666666666,
+          0.8333333333333334,
+          1.0,
+          0.8333333333333334,
+          0.6666666666666666,
+          0.5,
+          0.3333333333333333,
+          0.16666666666666666,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.16666666666666666,
+          0.3333333333333333,
+          0.5,
+          0.6666666666666666,
+          0.8333333333333334,
+          1.0,
+          1.0,
+          1.0,
+          0.8333333333333334,
+          0.6666666666666666,
+          0.5,
+          0.3333333333333333,
+          0.16666666666666666,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-modulation-function-generator-looping-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { functionGenerator } from \"gedk/std/modulation\";\nfunction FgLoopMultiSr() {\n  useDsp((): SignalBus<3> => {\n    const fg = functionGenerator(2.5, 2.5, 0.5, 2, 0);\n    return bus(fg[0] * 2 - 1, fg[1], fg[2]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<FgLoopMultiSr name=\"FgLoopMultiSr\" inputs={[]} outputs={[\"Bip\", \"EOA\", \"EOC\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 50.0,
+        "channels": []
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.55,
+            "max": 0.6
+          },
+          "fundamentalHz": {
+            "targetHz": 200.0,
+            "centsTolerance": 5.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.68,
+            "max": 0.73
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-modulation-segment-generator-oneshot-d6-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nimport { segmentGenerator } from \"gedk/std/modulation\";\nfunction SegD6Probe() {\n  useDsp((input: SignalBus<1>): SignalBus<2> =>\n    segmentGenerator([1.0, 0.0], [0.125, 0.125], [0.5, 0.5], 0, input[0]),\n  );\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SegD6Probe name=\"SegD6Probe\" inputs={[\"Trig\"]} outputs={[\"Val\", \"Stage\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.16666666666666666,
+          0.3333333333333333,
+          0.5,
+          0.6666666666666666,
+          0.8333333333333334,
+          1.0,
+          0.8333333333333334,
+          0.6666666666666666,
+          0.5,
+          0.3333333333333333,
+          0.16666666666666666,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-modulation-segment-generator-modes-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { segmentGenerator } from \"gedk/std/modulation\";\nfunction SegModesMultiSr() {\n  useDsp((input: SignalBus<1>): SignalBus<3> => {\n    const lp = segmentGenerator([1.0, 0.0], [2.5, 2.5], [0.5, 0.5], 1, 0);\n    const st = segmentGenerator([1.0, 0.25, 0.75], [4.0, 4.0, 4.0], [1.0, 1.0, 1.0], 2, 0);\n    const ca = segmentGenerator([1.0, 0.5], [5.0, 5.0], [0.5, 0.5], 3, input[0]);\n    return bus(lp[0] * 2 - 1, st[0], ca[0]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<SegModesMultiSr name=\"SegModesMultiSr\" inputs={[\"Trig\"]} outputs={[\"Loop\", \"Step\", \"Casc\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 40.0,
+        "channels": [
+          {
+            "kind": "step",
+            "amplitude": 1.0,
+            "offset": 0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "fundamentalHz": {
+            "targetHz": 200.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.6,
+            "max": 0.8
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "silentAfter": {
+            "ms": 15.0,
+            "threshold": 1e-06
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-modulation-lorenz-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nimport { lorenz } from \"gedk/std/modulation\";\nfunction LorenzExact() {\n  useDsp((): SignalBus<3> => lorenz(10));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<LorenzExact name=\"LorenzExact\" inputs={[]} outputs={[\"X\", \"Y\", \"Z\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [],
+      "expectedOutputs": [
+        [
+          0.00399375,
+          0.003987537109375,
+          0.003981361223144532,
+          0.003975222236753171,
+          0.00396912004606912,
+          0.003963054547382786,
+          0.003957025637405368,
+          0.003951033213267457
+        ],
+        [
+          1.4583333333333335e-05,
+          2.91416015625e-05,
+          4.367494389497514e-05,
+          5.818349913377645e-05,
+          7.266740567907653e-05,
+          8.712680152980987e-05,
+          0.00010156182428527433,
+          0.00011597261114672723
+        ],
+        [
+          -1.0,
+          -0.9999999997269897,
+          -0.9999999991824009,
+          -0.9999999983676523,
+          -0.9999999972841495,
+          -0.9999999959332858,
+          -0.9999999943164416,
+          -0.9999999924349844
+        ]
+      ],
+      "tolerance": 1e-09
+    },
+    {
+      "id": "std-modulation-lorenz-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { createPlugin, useDsp } from \"gedk/std\";\nimport { lorenz } from \"gedk/std/modulation\";\nfunction LorenzMultiSr() {\n  useDsp((): SignalBus<3> => lorenz(200));\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<LorenzMultiSr name=\"LorenzMultiSr\" inputs={[]} outputs={[\"X\", \"Y\", \"Z\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 50.0,
+        "channels": []
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.3,
+            "max": 0.38
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001,
+          "rms": {
+            "min": 0.25,
+            "max": 0.5
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.0001
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-modulation-clock-bernoulli-d2-randval-randreg-d3-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { bernoulliGate, clock, randomRegister, randomValue } from \"gedk/std/modulation\";\nfunction RandomModExact() {\n  useDsp((input: SignalBus<2>): SignalBus<6> => {\n    const clk = clock(12000, 0, 101);\n    const bg = bernoulliGate(input[0], 0.5, 211);\n    const rv = randomValue(input[0], 0.5, 0.5, 313);\n    const rr = randomRegister(input[1], 0.5, 4, 1337);\n    return bus(clk[0], clk[1], bg[0], bg[1], rv, rr);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<RandomModExact name=\"RandomModExact\" inputs={[\"T0\", \"T1\"]} outputs={[\"CT\", \"CP\", \"BA\", \"BB\", \"RV\", \"RR\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          0.25,
+          0.5,
+          0.75,
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          0.0,
+          0.25,
+          0.5,
+          0.75,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.007035593971160992,
+          0.007035593971160992,
+          0.007035593971160992,
+          0.007035593971160992,
+          0.615156581911797,
+          0.615156581911797,
+          0.22336546435177584,
+          0.22336546435177584,
+          0.22336546435177584,
+          0.22336546435177584,
+          0.22336546435177584
+        ],
+        [
+          0.0,
+          0.9342763409283799,
+          0.9342763409283799,
+          0.9342763409283799,
+          0.9342763409283799,
+          0.5981462510282874,
+          0.5981462510282874,
+          0.2620161611281951,
+          0.2620161611281951,
+          0.3904064308284724,
+          0.3904064308284724,
+          0.9342763409283799
+        ]
+      ],
+      "tolerance": 1e-08
+    },
+    {
+      "id": "std-modulation-generators-adversarial-all-finite",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box, Knob } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp, useParam } from \"gedk/std\";\nimport { bernoulliGate, clock, functionGenerator, lorenz, randomRegister, randomValue, segmentGenerator } from \"gedk/std/modulation\";\nfunction ModGenAdv() {\n  const a = useParam({ id: \"a\", name: \"A\", default: 0.5, min: -10, max: 10, step: 0.01 });\n  const b = useParam({ id: \"b\", name: \"B\", default: 1.0, min: -10, max: 10, step: 0.01 });\n  useDsp((input: SignalBus<1>, p: { a: Signal; b: Signal }): SignalBus<8> => {\n    const fg = functionGenerator(p.a, p.b, p.a, p.b, input[0]);\n    const sg = segmentGenerator([0.0, 1.0, 0.5], [10, 20, 30], [0.2, 0.5, 0.8], p.a, input[0]);\n    const lz = lorenz(p.a);\n    const ck = clock(p.a, p.b, 101);\n    const bg = bernoulliGate(input[0], p.a, 211);\n    const rv = randomValue(input[0], p.a, p.b, 313);\n    const rr = randomRegister(input[0], p.a, p.b, 1337);\n    return bus(fg[0], fg[1] + fg[2], sg[0], lz[0] + lz[1] + lz[2], ck[0] + ck[1], bg[0] + bg[1], rv, rr);\n  }, { a, b });\n  return <Box width={100} height={80}><Knob param={a} /><Knob param={b} /></Box>;\n}\nexport default createPlugin(<ModGenAdv name=\"ModGenAdv\" inputs={[\"In\"]} outputs={[\"FG\", \"FGG\", \"SG\", \"LZ\", \"CK\", \"BG\", \"RV\", \"RR\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "params": {
+        "a": "NaN",
+        "b": "Infinity"
+      },
+      "paramScript": [
+        {
+          "frame": 0,
+          "param": "a",
+          "value": "NaN"
+        },
+        {
+          "frame": 0,
+          "param": "b",
+          "value": "NaN"
+        },
+        {
+          "frame": 16,
+          "param": "a",
+          "value": "Infinity"
+        },
+        {
+          "frame": 16,
+          "param": "b",
+          "value": "-Infinity"
+        },
+        {
+          "frame": 32,
+          "param": "a",
+          "value": -1000000000.0
+        },
+        {
+          "frame": 32,
+          "param": "b",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "a",
+          "value": 1000000000.0
+        },
+        {
+          "frame": 48,
+          "param": "b",
+          "value": -1000000000.0
+        }
+      ],
+      "stimulus": {
+        "frames": 64,
+        "channels": [
+          {
+            "kind": "sine",
+            "freqHz": 300.0,
+            "amplitude": 1.0
+          }
+        ]
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        },
+        {
+          "allFinite": true
+        }
+      ],
+      "tolerance": 1e-06
+    },
+    {
+      "id": "std-modulation-shapes-bias-bernoulli-extremes-jitter-exact-48k",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, useDsp } from \"gedk/std\";\nimport { bernoulliGate, clock, functionGenerator, randomValue } from \"gedk/std/modulation\";\nfunction ModCurvesExtremes() {\n  useDsp((input: SignalBus<2>): SignalBus<8> => {\n    const fgLog = functionGenerator(0.125, 0.125, 0.0, 0, input[0]);\n    const fgExp = functionGenerator(0.125, 0.125, 1.0, 0, input[0]);\n    const bg0 = bernoulliGate(input[1], 0.0, 211);\n    const bg1 = bernoulliGate(input[1], 1.0, 211);\n    const rvLow = randomValue(input[1], 0.5, 0.0, 313);\n    const rvHi = randomValue(input[1], 0.5, 1.0, 313);\n    const clkJ = clock(12000, 0.5, 101);\n    return bus(fgLog[0], fgExp[0], bg0[0], bg0[1], bg1[0], rvLow, rvHi, clkJ[0]);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<ModCurvesExtremes name=\"ModCurvesExtremes\" inputs={[\"T0\", \"T1\"]} outputs={[\"Log\", \"Exp\", \"B0A\", \"B0B\", \"B1A\", \"RVL\", \"RVH\", \"CJ\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "params": {},
+      "inputs": [
+        [
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "expectedOutputs": [
+        [
+          0.0,
+          0.868421052631579,
+          0.942857142857143,
+          0.9705882352941176,
+          0.9850746268656717,
+          0.9939759036144578,
+          1.0,
+          0.9939759036144578,
+          0.9850746268656717,
+          0.9705882352941176,
+          0.942857142857143,
+          0.8684210526315791,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.006024096385542244,
+          0.01492537313432829,
+          0.02941176470588236,
+          0.05714285714285705,
+          0.1315789473684209,
+          1.0,
+          0.13157894736842102,
+          0.05714285714285705,
+          0.02941176470588236,
+          0.01492537313432829,
+          0.006024096385542244,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+          1.0,
+          0.0,
+          1.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          2.0551969955596876e-10,
+          2.0551969955596876e-10,
+          2.0551969955596876e-10,
+          0.1123144250106996,
+          0.1123144250106996,
+          0.0011764463182110105,
+          0.0011764463182110105,
+          0.0011764463182110105,
+          0.0011764463182110105,
+          0.0011764463182110105,
+          0.0011764463182110105,
+          0.0011764463182110105,
+          0.0011764463182110105
+        ],
+        [
+          0.0,
+          0.332370440678987,
+          0.332370440678987,
+          0.332370440678987,
+          0.8976518449013614,
+          0.8976518449013614,
+          0.716699158521185,
+          0.716699158521185,
+          0.716699158521185,
+          0.716699158521185,
+          0.716699158521185,
+          0.716699158521185,
+          0.716699158521185,
+          0.716699158521185
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      ],
+      "tolerance": 1e-08
+    },
+    {
+      "id": "std-modulation-clock-multi-sr",
+      "capability": "dsp",
+      "entry": "fx.gedk",
+      "modules": {
+        "fx.gedk": "import { Box } from \"studio-ui-react\";\nimport { bus, createPlugin, feedback, useDsp } from \"gedk/std\";\nimport { clock } from \"gedk/std/modulation\";\nfunction ClockMultiSr() {\n  useDsp((): SignalBus<4> => {\n    const reg = clock(200, 0, 101);\n    const regCount = feedback((acc: Signal): Signal => acc + reg[0]);\n    const jit = clock(200, 0.3, 101);\n    const jitCount = feedback((acc: Signal): Signal => acc + jit[0]);\n    return bus(reg[1] * 2 - 1, regCount, jit[1], jitCount);\n  });\n  return <Box width={64} height={64} />;\n}\nexport default createPlugin(<ClockMultiSr name=\"ClockMultiSr\" inputs={[]} outputs={[\"RegPhase\", \"RegCount\", \"JitPhase\", \"JitCount\"]} />);\n"
+      },
+      "sampleRate": 48000.0,
+      "sampleRates": [
+        44100.0,
+        48000.0,
+        96000.0,
+        192000.0
+      ],
+      "stimulus": {
+        "durationMs": 50.0,
+        "channels": []
+      },
+      "expectedProperties": [
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.55,
+            "max": 0.61
+          },
+          "fundamentalHz": {
+            "targetHz": 200.0,
+            "centsTolerance": 10.0,
+            "skipMs": 2.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 12.0,
+          "rms": {
+            "min": 4.5,
+            "max": 7.0
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 1.001,
+          "rms": {
+            "min": 0.45,
+            "max": 0.7
+          }
+        },
+        {
+          "allFinite": true,
+          "peakAbsMax": 16.0,
+          "rms": {
+            "min": 3.0,
+            "max": 10.0
+          }
+        }
+      ],
+      "tolerance": 1e-06
+    }
+  ]
+}

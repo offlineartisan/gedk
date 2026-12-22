@@ -1,0 +1,476 @@
+/**
+ * Band-limited oscillators, PolyBLEP/PolyBLAMP residual helpers, hard-sync and
+ * variable-shape oscillators, band-limited impulse train, stepped noise, and
+ * clean-room maximal-length LFSR noise.
+ *
+ * Portions (`thisBlepSample`, `nextBlepSample`, `thisIntegratedBlepSample`,
+ * `nextIntegratedBlepSample`, `shapeOsc`, `hardSyncOsc`, `impulseOsc`,
+ * `steppedNoise`) incorporate algorithms derived from Mutable Instruments
+ * `stmlib` and `eurorack` (`stmlib/dsp/polyblep.h`,
+ * `plaits/dsp/oscillator/variable_shape_oscillator.h`,
+ * `plaits/dsp/noise/clocked_noise.h`, `warps/dsp/oscillator.cc`),
+ * Copyright 2012-2021 Emilie Gillet, MIT License.
+ */
+
+import { clamp, rateScaledCoef, safeDiv, safeNum, tanhClip } from "./math.gedk";
+import { risingEdge } from "./modulation.gedk";
+
+function safeInc(freq: Signal): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  return clamp(safeNum(freq, 0) / sr, 0, 0.49);
+}
+
+function polyBlep(t: Signal, dt: Signal): Signal {
+  const safeDt = select(dt > 1e-9, dt, 1e-9);
+  const invDt = 1 / safeDt;
+  const nearStart = t < safeDt;
+  const xStart = t * invDt;
+  const bStart = xStart + xStart - xStart * xStart - 1;
+  const nearEnd = t > 1 - safeDt;
+  const xEnd = (t - 1) * invDt;
+  const bEnd = xEnd * xEnd + xEnd + xEnd + 1;
+  return select(nearStart, bStart, select(nearEnd, bEnd, 0));
+}
+
+function polyBlamp(dist: Signal, dt: Signal): Signal {
+  const safeDt = select(dt > 1e-9, dt, 1e-9);
+  const u = select(dist < safeDt, 1 - dist / safeDt, 0);
+  return (dt / 6) * u * u * u;
+}
+
+function computeNaiveVariableShape(
+  phase: Signal,
+  pw: Signal,
+  slopeUp: Signal,
+  slopeDown: Signal,
+  triangleAmount: Signal,
+  squareAmount: Signal,
+): Signal {
+  const saw = phase;
+  const sq = select(phase < pw, 0, 1);
+  const tri = select(phase < pw, phase * slopeUp, 1 - (phase - pw) * slopeDown);
+  const s1 = saw + (sq - saw) * squareAmount;
+  return s1 + (tri - s1) * triangleAmount;
+}
+
+/**
+ * PolyBLEP current-sample step residual for fractional crossing time `t` clamped to `[0, 1]`:
+ * `0.5 * t^2` in `[0, 0.5]`.
+ */
+export function thisBlepSample(t: Signal): Signal {
+  const u = clamp(safeNum(t, 0), 0, 1);
+  return 0.5 * u * u;
+}
+
+/**
+ * PolyBLEP next-sample step residual for fractional crossing time `t` clamped to `[0, 1]`:
+ * `-0.5 * (1 - t)^2` in `[-0.5, 0]`.
+ */
+export function nextBlepSample(t: Signal): Signal {
+  const u = 1 - clamp(safeNum(t, 0), 0, 1);
+  return -0.5 * u * u;
+}
+
+/**
+ * PolyBLAMP (integrated PolyBLEP) next-sample slope residual for `t` clamped to `[0, 1]`,
+ * in `[0, 0.1875]`.
+ */
+export function nextIntegratedBlepSample(t: Signal): Signal {
+  const t1 = 0.5 * clamp(safeNum(t, 0), 0, 1);
+  const t2 = t1 * t1;
+  const t4 = t2 * t2;
+  return 0.1875 - t1 + 1.5 * t2 - t4;
+}
+
+/**
+ * PolyBLAMP (integrated PolyBLEP) current-sample slope residual for `t` clamped to `[0, 1]`:
+ * `nextIntegratedBlepSample(1 - t)` in `[0, 0.1875]`.
+ */
+export function thisIntegratedBlepSample(t: Signal): Signal {
+  return nextIntegratedBlepSample(1 - clamp(safeNum(t, 0), 0, 1));
+}
+
+/** Unipolar phase accumulator in `[0, 1)` advancing at `freq` Hz, with optional hard `sync` trigger. */
+export function phasor(freq: Signal, sync: Signal = 0): Signal {
+  const inc = safeInc(freq);
+  return feedback((prev: Signal): Signal => {
+    const base = select(safeNum(sync, 0) > 0.5, 0, prev);
+    const next = base + inc;
+    return next - Math.floor(next);
+  });
+}
+
+/** Pure sine oscillator at `freq` Hz with optional phase offset in radians and sync trigger. */
+export function sineOsc(freq: Signal, phaseOffset: Signal = 0, sync: Signal = 0): Signal {
+  const p = phasor(freq, sync);
+  return Math.sin(2 * Math.PI * p + safeNum(phaseOffset, 0));
+}
+
+/** PolyBLAMP anti-aliased triangle oscillator in `[-1, 1]` at `freq` Hz. */
+export function triOsc(freq: Signal, sync: Signal = 0): Signal {
+  const inc = safeInc(freq);
+  const p = phasor(freq, sync);
+  const distPeak = Math.abs(p - 0.5);
+  const distValley = 0.5 - distPeak;
+  const raw = 1 - 4 * distPeak;
+  return raw + 8 * (polyBlamp(distValley, inc) - polyBlamp(distPeak, inc));
+}
+
+/** PolyBLEP anti-aliased sawtooth oscillator in `[-1, 1]` at `freq` Hz. */
+export function sawOsc(freq: Signal, sync: Signal = 0): Signal {
+  const inc = safeInc(freq);
+  const p = phasor(freq, sync);
+  const raw = 2 * p - 1;
+  return raw - polyBlep(p, inc);
+}
+
+/** PolyBLEP anti-aliased pulse/square oscillator with pulse width `pw` in `[0.05, 0.95]`. */
+export function pulseOsc(freq: Signal, pw: Signal = 0.5, sync: Signal = 0): Signal {
+  const inc = safeInc(freq);
+  const w = clamp(safeNum(pw, 0.5), 0.05, 0.95);
+  const p = phasor(freq, sync);
+  const raw = select(p < w, 1, -1);
+  const p2 = p - w;
+  const p2Wrap = p2 - Math.floor(p2);
+  return raw + polyBlep(p, inc) - polyBlep(p2Wrap, inc);
+}
+
+/** Sub-octave square/sine hybrid oscillator one octave below `freq` Hz (`shape` 0 = sine, 1 = square). */
+export function subOsc(freq: Signal, shape: Signal = 0, sync: Signal = 0): Signal {
+  const halfFreq = safeNum(freq, 0) * 0.5;
+  const s = clamp(safeNum(shape, 0), 0, 1);
+  const sinWave = sineOsc(halfFreq, 0, sync);
+  const sqWave = pulseOsc(halfFreq, 0.5, sync);
+  return sinWave * (1 - s) + sqWave * s;
+}
+
+/**
+ * Deterministic white noise in `[-1, 1]` using the exact 31-bit Park-Miller LCG
+ * (`M = 2147483647`, `A = 48271`, exact IEEE-754 `f64` integer arithmetic on Rust and JSFX).
+ */
+export function noiseOsc(seed: Signal = 12345): Signal {
+  const initSeed = Math.floor(clamp(safeNum(seed, 12345), 1, 2147483646));
+  const state = feedback((prev: Signal): Signal => {
+    const cur = select(prev === 0, initSeed, prev);
+    return (cur * 48271) % 2147483647;
+  });
+  return state / 1073741823.5 - 1.0;
+}
+
+/**
+ * Continuously variable band-limited oscillator morphing triangle (`shape = 0`),
+ * sawtooth (`shape = 0.5`), and pulse/square (`shape = 1`) with variable slope /
+ * pulse width `pw` and PolyBLEP/PolyBLAMP anti-aliasing.
+ *
+ * `freq` is in Hz; output is nominally in `[-1, 1]` (1-sample BLEP latency).
+ */
+export function shapeOsc(freq: Signal, pw: Signal = 0.5, shape: Signal = 0.5): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const f = clamp(safeNum(freq, 0) / sr, 1e-6, 0.25);
+  const ws = clamp(safeNum(shape, 0.5), 0, 1);
+  const rawPw = clamp(safeNum(pw, 0.5), 0.001, 0.999);
+  const effPw = select(f >= 0.25, 0.5, clamp(rawPw, 2 * f, 1 - 2 * f));
+  const isInit = z1(1);
+  const rawPrevPw = z1(effPw);
+  const prevPw = select(isInit > 0.5, rawPrevPw, effPw);
+
+  const squareAmount = Math.max(ws - 0.5, 0) * 2;
+  const triangleAmount = Math.max(1 - ws * 2, 0);
+  const slopeUp = 1 / effPw;
+  const slopeDown = 1 / (1 - effPw);
+  const triStep = (slopeUp + slopeDown) * f * triangleAmount;
+
+  const state = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const p1 = prev[0] + f;
+    const h0 = prev[2];
+
+    const rise = h0 < 0.5 && p1 >= effPw;
+    const tRise = clamp(safeDiv(p1 - effPw, prevPw - effPw + f, 0, 1e-9), 0, 1);
+    const thisAfterRise =
+      prev[1] +
+      select(
+        rise,
+        squareAmount * thisBlepSample(tRise) - triStep * thisIntegratedBlepSample(tRise),
+        0,
+      );
+    const nextAfterRise = select(
+      rise,
+      squareAmount * nextBlepSample(tRise) - triStep * nextIntegratedBlepSample(tRise),
+      0,
+    );
+    const h1 = select(rise, 1, h0);
+
+    const wrap = h1 >= 0.5 && p1 >= 1;
+    const p2 = select(wrap, p1 - 1, p1);
+    const tWrap = clamp(safeDiv(p2, f, 0, 1e-9), 0, 1);
+    const thisFinal =
+      thisAfterRise +
+      select(
+        wrap,
+        -(1 - triangleAmount) * thisBlepSample(tWrap) + triStep * thisIntegratedBlepSample(tWrap),
+        0,
+      );
+    const nextAfterWrap =
+      nextAfterRise +
+      select(
+        wrap,
+        -(1 - triangleAmount) * nextBlepSample(tWrap) + triStep * nextIntegratedBlepSample(tWrap),
+        0,
+      );
+    const h2 = select(wrap, 0, h1);
+
+    const nextFinal =
+      nextAfterWrap +
+      computeNaiveVariableShape(p2, effPw, slopeUp, slopeDown, triangleAmount, squareAmount);
+    const out = 2 * thisFinal - 1;
+    return bus(p2, nextFinal, h2, out);
+  });
+
+  return state[3];
+}
+
+/**
+ * Hard-synced variable-shape oscillator with an internal master phase at `masterFreq` Hz
+ * resetting the `slaveFreq` Hz oscillator with sub-sample PolyBLEP/PolyBLAMP correction.
+ */
+export function hardSyncOsc(
+  masterFreq: Signal,
+  slaveFreq: Signal,
+  pw: Signal = 0.5,
+  shape: Signal = 0.5,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const mf = clamp(safeNum(masterFreq, 0) / sr, 1e-6, 0.25);
+  const sf = clamp(safeNum(slaveFreq, 0) / sr, 1e-6, 0.25);
+  const ws = clamp(safeNum(shape, 0.5), 0, 1);
+  const rawPw = clamp(safeNum(pw, 0.5), 0.001, 0.999);
+  const effPw = select(sf >= 0.25, 0.5, clamp(rawPw, 2 * sf, 1 - 2 * sf));
+  const isInit = z1(1);
+  const rawPrevPw = z1(effPw);
+  const prevPw = select(isInit > 0.5, rawPrevPw, effPw);
+
+  const squareAmount = Math.max(ws - 0.5, 0) * 2;
+  const triangleAmount = Math.max(1 - ws * 2, 0);
+  const slopeUp = 1 / effPw;
+  const slopeDown = 1 / (1 - effPw);
+  const triStep = (slopeUp + slopeDown) * sf * triangleAmount;
+
+  const state = feedback<5>((prev: SignalBus<5>): SignalBus<5> => {
+    const mRaw = prev[0] + mf;
+    const reset = mRaw >= 1;
+    const mNext = select(reset, mRaw - 1, mRaw);
+    const resetTime = select(reset, clamp(safeDiv(mNext, mf, 0, 1e-9), 0, 1), 0);
+
+    const sAtResetRaw = prev[1] + (1 - resetTime) * sf;
+    const wrapBeforeReset = reset && sAtResetRaw >= 1;
+    const sAtReset = select(wrapBeforeReset, sAtResetRaw - 1, sAtResetRaw);
+    const riseBeforeReset = reset && prev[3] < 0.5 && sAtReset >= effPw;
+    const transitionDuringReset = wrapBeforeReset || riseBeforeReset;
+
+    const valAtReset = computeNaiveVariableShape(
+      sAtReset,
+      effPw,
+      slopeUp,
+      slopeDown,
+      triangleAmount,
+      squareAmount,
+    );
+    const thisAfterReset = prev[2] - select(reset, valAtReset * thisBlepSample(resetTime), 0);
+    const nextAfterReset = -select(reset, valAtReset * nextBlepSample(resetTime), 0);
+
+    const allowTrans = transitionDuringReset || !reset;
+    const s1 = prev[1] + sf;
+    const h0 = prev[3];
+
+    const rise = allowTrans && h0 < 0.5 && s1 >= effPw;
+    const tRise = clamp(safeDiv(s1 - effPw, prevPw - effPw + sf, 0, 1e-9), 0, 1);
+    const thisAfterRise =
+      thisAfterReset +
+      select(
+        rise,
+        squareAmount * thisBlepSample(tRise) - triStep * thisIntegratedBlepSample(tRise),
+        0,
+      );
+    const nextAfterRise =
+      nextAfterReset +
+      select(
+        rise,
+        squareAmount * nextBlepSample(tRise) - triStep * nextIntegratedBlepSample(tRise),
+        0,
+      );
+    const h1 = select(rise, 1, h0);
+
+    const wrap = allowTrans && h1 >= 0.5 && s1 >= 1;
+    const s2 = select(wrap, s1 - 1, s1);
+    const tWrap = clamp(safeDiv(s2, sf, 0, 1e-9), 0, 1);
+    const thisFinal =
+      thisAfterRise +
+      select(
+        wrap,
+        -(1 - triangleAmount) * thisBlepSample(tWrap) + triStep * thisIntegratedBlepSample(tWrap),
+        0,
+      );
+    const nextAfterWrap =
+      nextAfterRise +
+      select(
+        wrap,
+        -(1 - triangleAmount) * nextBlepSample(tWrap) + triStep * nextIntegratedBlepSample(tWrap),
+        0,
+      );
+    const h2 = select(wrap, 0, h1);
+
+    const sFinal = select(reset, resetTime * sf, s2);
+    const hFinal = select(reset, 0, h2);
+    const nextFinal =
+      nextAfterWrap +
+      computeNaiveVariableShape(sFinal, effPw, slopeUp, slopeDown, triangleAmount, squareAmount);
+    const out = 2 * thisFinal - 1;
+    return bus(mNext, sFinal, nextFinal, hFinal, out);
+  });
+
+  return state[4];
+}
+
+/**
+ * Band-limited impulse-train oscillator at `freq` Hz formed by differentiating a
+ * PolyBLEP sawtooth, smoothing with a sample-rate-scaled one-pole lowpass, and
+ * bounding with `tanhClip`. `sync` resets phase on rising edges (`> 0.5`).
+ */
+export function impulseOsc(freq: Signal, sync: Signal = 0): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const hz = clamp(safeNum(freq, 0), 0, sr * 0.45);
+  const inc = clamp(hz / sr, 1e-6, 0.45);
+  const syncEdge = risingEdge(sync);
+  const lpCoef = rateScaledCoef(0.25, 96000);
+  const srScale = sr / 96000;
+  const normGain = clamp(0.025 / (0.0002 + hz / 96000), 0.25, 3);
+
+  const state = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const basePhase = select(syncEdge > 0.5, 0, prev[0]);
+    const pRaw = basePhase + inc;
+    const wrapped = pRaw >= 1;
+    const pNext = select(wrapped, pRaw - 1, pRaw);
+    const t = clamp(safeDiv(pNext, inc, 0, 1e-9), 0, 1);
+
+    const thisSaw = prev[1] - select(wrapped, thisBlepSample(t), 0);
+    const nextSaw = pNext - select(wrapped, nextBlepSample(t), 0);
+    const diff = (prev[3] - thisSaw) * srScale;
+    const lpNext = prev[2] + lpCoef * (diff - prev[2]);
+    return bus(pNext, nextSaw, lpNext, thisSaw);
+  });
+
+  return tanhClip(4 * state[2] * normGain);
+}
+
+/**
+ * Sample-and-hold stepped noise clocked at `rateHz` Hz with PolyBLEP-smoothed steps,
+ * crossfading smoothly to white noise above `0.25 * sampleRate`.
+ * Rising edges on `sync` (`> 0.5`) force an immediate bounded step.
+ */
+export function steppedNoise(rateHz: Signal, sync: Signal = 0, seed: number = 17389): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const f = clamp(safeNum(rateHz, 0) / sr, 0, 0.99);
+  const syncEdge = risingEdge(sync);
+  const rawSample = noiseOsc(seed);
+  const rawAmount = clamp(4 * (f - 0.25), 0, 1);
+
+  const state = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const basePhase = select(syncEdge > 0.5, 1, prev[0]);
+    const pRaw = basePhase + f;
+    const wrapped = pRaw >= 1;
+    const pNext = select(wrapped, pRaw - Math.floor(pRaw), pRaw);
+    const t = clamp(safeDiv(pNext, f, 1, 1e-9), 0, 1);
+
+    const disc = rawSample - prev[1];
+    const thisSample = prev[2] + select(wrapped, disc * thisBlepSample(t), 0);
+    const newHeld = select(wrapped, rawSample, prev[1]);
+    const nextSample = select(wrapped, disc * nextBlepSample(t), 0) + newHeld;
+    const out = thisSample + rawAmount * (rawSample - thisSample);
+    return bus(pNext, newHeld, nextSample, out);
+  });
+
+  return state[3];
+}
+
+/**
+ * Clean-room maximal-length LFSR noise generator outputting bipolar `{-1, +1}` clocked
+ * at `rateHz` Hz using exact IEEE-754 `f64` integer arithmetic (zero bitwise drift).
+ *
+ * `shortMode < 0.5`: 15-bit LFSR (`x^15 + x^14 + 1`, period `32767`).
+ * `shortMode >= 0.5`: 7-bit metallic LFSR (`x^7 + x^6 + 1`, period `127`).
+ * Guards zero-state lockup automatically.
+ */
+export function lfsrNoise(rateHz: Signal, shortMode: Signal = 0, seed: number = 21845): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const inc = clamp(safeNum(rateHz, 0) / sr, 0, 1);
+  const isShort = safeNum(shortMode, 0) >= 0.5;
+  const initSeed = Math.floor(clamp(safeNum(seed, 21845), 1, 32767));
+
+  const state = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const curState = select(prev[1] < 0.5, initSeed, prev[1]);
+    const pRaw = prev[0] + inc;
+    const step = pRaw >= 1;
+    const pNext = select(step, pRaw - Math.floor(pRaw), pRaw);
+
+    const b0Long = curState % 2;
+    const b1Long = Math.floor(curState / 2) % 2;
+    const fbLong = (b0Long + b1Long) % 2;
+    const nextLong = Math.floor(curState / 2) + fbLong * 16384;
+
+    const s7Raw = curState % 128;
+    const s7 = select(s7Raw < 0.5, 1, s7Raw);
+    const b0Short = s7 % 2;
+    const b1Short = Math.floor(s7 / 2) % 2;
+    const fbShort = (b0Short + b1Short) % 2;
+    const nextShort = Math.floor(s7 / 2) + fbShort * 64;
+
+    const stepped = select(isShort, nextShort, nextLong);
+    const nextState = select(step, stepped, curState);
+    return bus(pNext, nextState);
+  });
+
+  const bit = state[1] % 2;
+  return bit * 2 - 1;
+}
+
+/**
+ * Causal minimum-phase band-limited step (MinBLEP) residual helper.
+ *
+ * When `phase` crosses zero within `[0, inc)` (a discontinuity of height `step`),
+ * computes the fractional crossing time `t = phase / inc` in `[0, 1)` and feeds a
+ * 4-sample causal minimum-phase step residual (zero pre-ringing, damped causal tail)
+ * ready to be added directly to a naive oscillator waveform.
+ */
+export function minBlep(
+  phase: Signal,
+  inc: Signal,
+  step: Signal = 1,
+): Signal {
+  const p = clamp(safeNum(phase, 0), 0, 1);
+  const dt = clamp(safeNum(inc, 0), 1e-9, 0.49);
+  const amp = safeNum(step, 1);
+  const crossed = p < dt;
+  const t = clamp(p / dt, 0, 1);
+  const u = 1 - t;
+
+  // Minimum-phase 4-sample step residual kernel (zero pre-ringing, unit step energy).
+  const k0 = -(0.5 * u * u + 0.16 * u * u * u);
+  const k1 = 0.22 * u * (1 - 0.5 * u) - 0.08 * t;
+  const k2 = -0.07 * (1 - 0.4 * t);
+  const k3 = 0.025 * (1 - 0.5 * t);
+
+  const a0 = select(crossed, amp * k0, 0);
+  const a1 = select(crossed, amp * k1, 0);
+  const a2 = select(crossed, amp * k2, 0);
+  const a3 = select(crossed, amp * k3, 0);
+
+  const state = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const out = prev[0] + a0;
+    const s0 = prev[1] + a1;
+    const s1 = prev[2] + a2;
+    const s2 = a3;
+    return bus(s0, s1, s2, out);
+  });
+
+  return state[3];
+}

@@ -1,0 +1,66 @@
+// 10: 4-voice PolyBLEP sawtooth + nonlinear 4-pole saturating ladder filter.
+import { bus, createPlugin, feedback, host, select, useDsp, useParam } from "gedk/std";
+
+function padeTanh(x: Signal): Signal {
+  const c = Math.min(Math.max(x, -3), 3);
+  const c2 = c * c;
+  return (c * (27 + c2)) / (27 + 9 * c2);
+}
+
+function polyBlepSaw(freq: Signal): Signal {
+  const inc = Math.min(Math.max(freq / host.sampleRate, 1e-6), 0.45);
+  const invInc = 1 / inc;
+  const phase = feedback((prev: Signal): Signal => {
+    const adv = prev + inc;
+    return select(adv >= 1, adv - 1, adv);
+  });
+  const raw = 2 * phase - 1;
+  const tStart = phase * invInc;
+  const bStart = tStart + tStart - tStart * tStart - 1;
+  const tEnd = (phase - 1) * invInc;
+  const bEnd = tEnd * tEnd + tEnd + tEnd + 1;
+  const blep = select(phase < inc, bStart, select(phase > 1 - inc, bEnd, 0));
+  return raw - blep;
+}
+
+function ladder4(x: Signal, g: Signal, res: Signal): Signal {
+  const st = feedback<4>((prev: SignalBus<4>): SignalBus<4> => {
+    const u = padeTanh(x - res * prev[3]);
+    const s1 = prev[0] + g * (u - padeTanh(prev[0]));
+    const s2 = prev[1] + g * (padeTanh(s1) - padeTanh(prev[1]));
+    const s3 = prev[2] + g * (padeTanh(s2) - padeTanh(prev[2]));
+    const s4 = prev[3] + g * (padeTanh(s3) - padeTanh(prev[3]));
+    return bus(s1, s2, s3, s4);
+  });
+  return st[3];
+}
+
+function voice(extIn: Signal, freq: Signal, g: Signal, res: Signal): Signal {
+  const src = polyBlepSaw(freq) * 0.5 + extIn * 0.25;
+  return ladder4(src, g, res);
+}
+
+function PolyBlepLadder() {
+  const baseFreq = useParam({ id: "baseFreq", name: "Base Freq (Hz)", default: 110, min: 40, max: 880, scale: "log" });
+  const cutoff = useParam({ id: "cutoff", name: "Cutoff (Hz)", default: 1400, min: 80, max: 12000, scale: "log" });
+  const res = useParam({ id: "res", name: "Resonance", default: 2.2, min: 0.0, max: 3.6, step: 0.02 });
+
+  useDsp(
+    (input: SignalBus<2>, p: { baseFreq: Signal; cutoff: Signal; res: Signal }): SignalBus<2> => {
+      const g = Math.min(Math.max(1 - Math.exp((-2 * Math.PI * p.cutoff) / host.sampleRate), 0.001), 0.85);
+      const v0 = voice(input[0], p.baseFreq * 1.000, g, p.res);
+      const v1 = voice(input[1], p.baseFreq * 1.007, g, p.res);
+      const v2 = voice(input[0], p.baseFreq * 1.498, g, p.res);
+      const v3 = voice(input[1], p.baseFreq * 2.003, g, p.res);
+      return bus(0.5 * (v0 + v2), 0.5 * (v1 + v3));
+    },
+    { baseFreq, cutoff, res },
+  );
+  return null;
+}
+
+export default createPlugin(PolyBlepLadder, {
+  name: "PolyBLEP Saw + Ladder",
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

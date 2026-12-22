@@ -1,0 +1,50 @@
+// 09: 8-voice additive/subtractive synth bank (phasor + sin + 1-pole LP + cubic softclip).
+import { bus, createPlugin, feedback, host, select, useDsp, useParam } from "gedk/std";
+
+function synthVoice(x: Signal, inc: Signal, coef: Signal, drive: Signal): Signal {
+  const v = feedback<2>((st: SignalBus<2>): SignalBus<2> => {
+    const adv = st[0] + inc;
+    const nextPhase = select(adv >= 1, adv - 1, adv);
+    const osc = Math.sin(2 * Math.PI * st[0]);
+    const mixIn = 0.5 * (x + osc);
+    const nextLp = mixIn + coef * (st[1] - mixIn);
+    return bus(nextPhase, nextLp);
+  });
+  const d = v[1] * drive;
+  const d2 = d * d;
+  return d - 0.3333333333333333 * (d2 * d);
+}
+
+function Poly8Synth() {
+  const baseFreq = useParam({ id: "baseFreq", name: "Base Freq (Hz)", default: 110, min: 40, max: 880, scale: "log" });
+  const cutoff = useParam({ id: "cutoff", name: "Cutoff (Hz)", default: 1200, min: 80, max: 12000, scale: "log" });
+  const drive = useParam({ id: "drive", name: "Drive", default: 0.85, min: 0.1, max: 1.5, step: 0.01 });
+
+  useDsp(
+    (input: SignalBus<2>, p: { baseFreq: Signal; cutoff: Signal; drive: Signal }): SignalBus<2> => {
+      const invSr = 1 / host.sampleRate;
+      const coef = Math.exp(-2 * Math.PI * p.cutoff * invSr);
+      const inL = input[0];
+      const inR = input[1];
+
+      const v0 = synthVoice(inL, Math.min(Math.max(p.baseFreq * 1.00 * invSr, 0), 0.25), coef, p.drive);
+      const v1 = synthVoice(inR, Math.min(Math.max(p.baseFreq * 1.125 * invSr, 0), 0.25), coef, p.drive);
+      const v2 = synthVoice(inL, Math.min(Math.max(p.baseFreq * 1.25 * invSr, 0), 0.25), coef, p.drive);
+      const v3 = synthVoice(inR, Math.min(Math.max(p.baseFreq * 1.50 * invSr, 0), 0.25), coef, p.drive);
+      const v4 = synthVoice(inL, Math.min(Math.max(p.baseFreq * 1.667 * invSr, 0), 0.25), coef, p.drive);
+      const v5 = synthVoice(inR, Math.min(Math.max(p.baseFreq * 2.00 * invSr, 0), 0.25), coef, p.drive);
+      const v6 = synthVoice(inL, Math.min(Math.max(p.baseFreq * 2.25 * invSr, 0), 0.25), coef, p.drive);
+      const v7 = synthVoice(inR, Math.min(Math.max(p.baseFreq * 2.50 * invSr, 0), 0.25), coef, p.drive);
+
+      return bus(0.25 * (v0 + v2 + v4 + v6), 0.25 * (v1 + v3 + v5 + v7));
+    },
+    { baseFreq, cutoff, drive },
+  );
+  return null;
+}
+
+export default createPlugin(Poly8Synth, {
+  name: "Poly8 Synth",
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

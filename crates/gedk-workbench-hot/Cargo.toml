@@ -1,0 +1,14 @@
+[package]
+name = "gedk-workbench-hot"
+version.workspace = true
+edition = "2021"
+license.workspace = true
+publish = false
+description = "Hot-reloadable Garden of Eden Development Kit UI cdylib loaded by gedk"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+gedk-workbench = { path = "../gedk-workbench", features = ["hot-reload"] }
+gedk-platform-dylib.workspace = true

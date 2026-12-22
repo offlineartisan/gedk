@@ -1,0 +1,11 @@
+{
+  "name": "gedk-instrument-panels",
+  "private": true,
+  "scripts": {
+    "build": "python3 gen/build.py && node render.cjs",
+    "test": "node render.cjs --check"
+  },
+  "devDependencies": {
+    "playwright-core": "1.49.1"
+  }
+}

@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Faust vs gedk — 12/12 Clean Sweep Benchmarks</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f8fafc;
+    --surface: #ffffff;
+    --surface-2: #f1f5f9;
+    --fg: #0f172a;
+    --muted: #64748b;
+    --border: #e2e8f0;
+    --gedk: #10b981;
+    --gedk-soft: rgba(16, 185, 129, 0.14);
+    --f64: #3b82f6;
+    --f32: #f59e0b;
+    --por: #6366f1;
+    --bad: #ef4444;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #1e293b;
+      --gedk: #34d399;
+      --gedk-soft: rgba(52, 211, 153, 0.16);
+      --f64: #60a5fa;
+      --f32: #fbbf24;
+      --por: #818cf8;
+      --bad: #f87171;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--foreground, var(--fg));
+    font-family: var(--font-sans, var(--sans));
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .wrap {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 10px 6px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 10px;
+  }
+  .title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+  }
+  .subtitle {
+    margin: 2px 0 0;
+    font-size: 11.5px;
+    color: var(--muted-foreground, var(--muted));
+  }
+  .badge-sweep {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    background: var(--gedk-soft);
+    color: var(--gedk);
+    font-family: var(--font-mono, var(--mono));
+  }
+  .strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+  }
+  @media (max-width: 680px) {
+    .strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .kpi {
+    background: var(--card, var(--surface));
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .kpi-label {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--muted-foreground, var(--muted));
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .kpi-val {
+    margin-top: 3px;
+    font-family: var(--font-mono, var(--mono));
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--gedk);
+    line-height: 1.15;
+  }
+  .kpi-val.por { color: var(--por); }
+  .kpi-val.neu { color: var(--foreground, var(--fg)); font-size: 17px; }
+  .kpi-sub {
+    margin-top: 2px;
+    font-size: 10.5px;
+    color: var(--muted-foreground, var(--muted));
+  }
+  .panel {
+    background: var(--card, var(--surface));
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .panel-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .panel-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .panel-sub {
+    margin: 1px 0 0;
+    font-size: 11px;
+    color: var(--muted-foreground, var(--muted));
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .tabs {
+    display: inline-flex;
+    background: var(--secondary, var(--surface-2));
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .tab {
+    border: none;
+    background: transparent;
+    color: var(--muted-foreground, var(--muted));
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .tab.active {
+    background: var(--card, var(--surface));
+    color: var(--foreground, var(--fg));
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--muted-foreground, var(--muted));
+    margin-bottom: 6px;
+  }
+  .leg {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sw {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    display: inline-block;
+  }
+  .chart-wrap {
+    width: 100%;
+    overflow-x: auto;
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 760px) {
+    .two-col { grid-template-columns: 1fr; }
+  }
+  .mini-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 6px;
+  }
+  @media (max-width: 540px) {
+    .mini-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .mini-card {
+    background: var(--secondary, var(--surface-2));
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-family: var(--font-mono, var(--mono));
+  }
+  .mini-k {
+    font-family: var(--font-sans, var(--sans));
+    font-size: 10px;
+    color: var(--muted-foreground, var(--muted));
+  }
+  .mini-v {
+    font-size: 13px;
+    font-weight: 700;
+    margin-top: 1px;
+  }
+  .mini-s {
+    font-size: 10px;
+    color: var(--gedk);
+    font-weight: 600;
+  }
+  .table-wrap {
+    width: 100%;
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    font-family: var(--font-mono, var(--mono));
+  }
+  th, td {
+    padding: 5px 6px;
+    border-bottom: 1px solid var(--border);
+    text-align: right;
+    white-space: nowrap;
+  }
+  th {
+    font-family: var(--font-sans, var(--sans));
+    font-size: 10.5px;
+    font-weight: 650;
+    color: var(--muted-foreground, var(--muted));
+  }
+  th:first-child, td:first-child {
+    text-align: left;
+  }
+  .pill {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+    background: var(--gedk-soft);
+    color: var(--gedk);
+  }
+  .pill.loss {
+    background: rgba(239, 68, 68, 0.14);
+    color: var(--bad);
+  }
+  .foot {
+    font-size: 10.5px;
+    color: var(--muted-foreground, var(--muted));
+    line-height: 1.5;
+  }
+  code {
+    font-family: var(--font-mono, var(--mono));
+    font-size: 10.5px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div>
+      <h1 class="title">Faust vs gedk — Final Benchmark Dashboard</h1>
+      <p class="subtitle">Ryzen 9 7900X3D (Zen 4, pinned CPU-2) &middot; 48 kHz &middot; 15 rounds &times; 196,608 samples &middot; Faust 2.88.0 + Clang 23.1.5 vs gedk + rustc 1.100.1</p>
+    </div>
+    <span class="badge-sweep">&#10003; 12/12 CLEAN SWEEP &middot; NAT &amp; POR &middot; @512 &amp; @64</span>
+  </div>
+
+  <!-- Compact Native vs Portable KPI Strip -->
+  <div class="strip">
+    <div class="kpi">
+      <div class="kpi-label">Native @512 vs All f64</div>
+      <div class="kpi-val">2.24&times;</div>
+      <div class="kpi-sub">12/12 wins &middot; @64: 2.03&times; (12/12)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Native @512 vs f32-fm</div>
+      <div class="kpi-val">2.09&times;</div>
+      <div class="kpi-sub">f64 beats f32 12/12 &middot; @64: 1.94&times;</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Portable x86-64 @512</div>
+      <div class="kpi-val por">3.13&times;</div>
+      <div class="kpi-sub">vs C++ f64-fm (was 0.45&times;) &middot; f32: 2.51&times;</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Proofs &amp; Parity</div>
+      <div class="kpi-val neu">45/45 &middot; 0B</div>
+      <div class="kpi-sub">Rattle 4/4 (0 axioms) &middot; sat_idx: 0</div>
+    </div>
+  </div>
+
+  <!-- Main Grouped Horizontal Bar Chart: gedk_fast vs best Faust f64 vs best Faust f32-fm -->
+  <div class="panel">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title" id="mainChartTitle">Throughput Comparison: gedk_fast vs Best Faust f64 vs Best Faust f32-fm (ns/sample, lower is better)</h2>
+        <p class="panel-sub" id="mainChartSub">Native -march=native &middot; @512 frames &middot; 12/12 gedk_fast wins across every category</p>
+      </div>
+      <div class="controls">
+        <div class="tabs" id="targetTabs">
+          <button class="tab active" data-target="nat">Native</button>
+          <button class="tab" data-target="por">Portable x86-64</button>
+        </div>
+        <div class="tabs" id="bsTabs">
+          <button class="tab active" data-bs="512">@512</button>
+          <button class="tab" data-bs="64">@64</button>
+        </div>
+        <div class="tabs" id="viewTabs">
+          <button class="tab active" data-view="ns">ns/sample</button>
+          <button class="tab" data-view="speedup">Speedup &times;</button>
+        </div>
+      </div>
+    </div>
+    <div class="legend" id="mainLegend"></div>
+    <div class="chart-wrap">
+      <svg id="mainSvg" viewBox="0 0 880 424"></svg>
+    </div>
+  </div>
+
+  <!-- Compact Native vs Portable Summary Strip + Before vs After Highlights -->
+  <div class="two-col">
+    <div class="panel">
+      <div class="panel-head" style="margin-bottom:4px;">
+        <div>
+          <h2 class="panel-title">Native vs Portable Geomean Matrix</h2>
+          <p class="panel-sub">All 4 sweeps verified on pinned CPU-2</p>
+        </div>
+      </div>
+      <div class="mini-grid">
+        <div class="mini-card">
+          <div class="mini-k">Nat @512</div>
+          <div class="mini-v">2.24&times;</div>
+          <div class="mini-s">All f64: 12/12</div>
+        </div>
+        <div class="mini-card">
+          <div class="mini-k">Nat @64</div>
+          <div class="mini-v">2.03&times;</div>
+          <div class="mini-s">All f64: 12/12</div>
+        </div>
+        <div class="mini-card">
+          <div class="mini-k">Por @512</div>
+          <div class="mini-v" style="color:var(--por)">2.54&times;</div>
+          <div class="mini-s">All f64: 12/12</div>
+        </div>
+        <div class="mini-card">
+          <div class="mini-k">Por @64</div>
+          <div class="mini-v" style="color:var(--por)">2.39&times;</div>
+          <div class="mini-s">All f64: 12/12</div>
+        </div>
+      </div>
+      <div class="table-wrap" style="margin-top:8px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Comparison</th>
+              <th>Nat @512</th>
+              <th>Nat @64</th>
+              <th>Por @512</th>
+              <th>Por @64</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>fast / C++ f64-fm</td><td><strong>2.60&times;</strong></td><td><strong>2.40&times;</strong></td><td><strong>3.13&times;</strong></td><td><strong>2.95&times;</strong></td></tr>
+            <tr><td>fast / Faust Rust</td><td>2.49&times;</td><td>2.25&times;</td><td>2.61&times;</td><td>2.44&times;</td></tr>
+            <tr><td>fast / C++ f32-fm</td><td><strong>2.09&times;</strong></td><td><strong>1.94&times;</strong></td><td><strong>2.51&times;</strong></td><td><strong>2.34&times;</strong></td></tr>
+            <tr><td>opt / C++ strict f64</td><td>1.24&times;</td><td>1.23&times;</td><td>1.35&times;</td><td>1.33&times;</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head" style="margin-bottom:4px;">
+        <div>
+          <h2 class="panel-title">Before vs After Speedup Highlights (@512)</h2>
+          <p class="panel-sub">Baseline pre-opt snapshot &rarr; final sweep (<code>gedk_fast</code> self-speedup)</p>
+        </div>
+      </div>
+      <div class="legend" style="margin-bottom:4px;">
+        <span class="leg"><span class="sw" style="background:var(--gedk)"></span>Native gain (1.50&times; geomean)</span>
+        <span class="leg"><span class="sw" style="background:var(--por)"></span>Portable gain (8.74&times; geomean)</span>
+      </div>
+      <div class="chart-wrap">
+        <svg id="bvaSvg" viewBox="0 0 460 198"></svg>
+      </div>
+    </div>
+  </div>
+
+  <!-- Exact Measured Data Table -->
+  <div class="panel">
+    <div class="panel-head">
+      <div>
+        <h2 class="panel-title" id="tblTitle">Exact Measured Timings — Native @512 (median ns/sample)</h2>
+        <p class="panel-sub">Direct from <code>results/native.json</code> and <code>results/portable.json</code> &middot; oracle parity: Native 0B drift, Portable &le;3.9e-14 vs native FMA</p>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Workload</th>
+            <th>gedk opt</th>
+            <th>gedk fast</th>
+            <th>C++ f64</th>
+            <th>C++ f64-fm</th>
+            <th>Rust f64</th>
+            <th>C++ f32-fm</th>
+            <th>vs All f64</th>
+            <th>vs f32-fm</th>
+            <th>err (fast)</th>
+          </tr>
+        </thead>
+        <tbody id="tblBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="foot">
+    <strong>Verification:</strong> Rattle <code>#![total]</code> crate <code>//gedk_faust_opt/... //dsp_core/...</code> (4/4 PASSED, 0 axioms, 0 duplicates, 3 planted-bug rejections verified) &middot;
+    <code>cargo test -p gedk-fx-compiler --release</code> (45/45 PASSED, 0 warnings, zero Rattle dependency) &middot;
+    <code>oracle/sha256sums.txt</code> (12/12 OK) &middot; Native <code>--parity-only</code> 12/12 byte-exact (0B drift); Portable max abs err vs strict f64 oracle: &le;1.04e-13 (fast), &le;1.29e-13 (opt).
+    Key passes: branchless <code>faithful_math.rs</code>, sound half-bounded interval guard elision, zero-slack ring capacities (Pass E1), 3-way runtime AVX-512/AVX2+FMA/scalar dispatch, <code>DirectDelayDecoupledSoaFastPath</code> (Pass E2+F2), Contiguous Delay-Cut Direct Single-SCC (Pass F1+F3).
+  </div>
+</div>
+
+<script>
+const DATA = {"nat":{"512":{"rows":[{"id":"01_waveshaper_tanh","short":"waveshaper_tanh","cat":"Stateless SIMD","g_opt":8.1771,"g_fast":2.2847,"c64":7.7137,"c64fm":8.3129,"rs":8.0489,"f32":4.3459,"all64":7.7137,"sp_opt_c64":0.9433,"sp_fast_c64fm":3.6385,"sp_fast_all64":3.3762,"sp_fast_f32":1.9021,"err_opt":"1.11e-16","err_fast":"2.22e-16","err_f32":"1.26e-07","passes":["FMA","ChunkVec-32"],"b_fast":7.53},{"id":"02_one_pole_smooth","short":"one_pole_smooth","cat":"1-Pole IIR","g_opt":1.8903,"g_fast":0.6609,"c64":2.8703,"c64fm":2.808,"rs":1.7553,"f32":2.7869,"all64":1.7553,"sp_opt_c64":1.5184,"sp_fast_c64fm":4.2484,"sp_fast_all64":2.6557,"sp_fast_f32":4.2165,"err_opt":"5.55e-17","err_fast":"1.67e-16","err_f32":"4.64e-08","passes":["LA4-1Pole","FMA","ChunkVec-32"],"b_fast":0.7},{"id":"03_biquad_eq4","short":"biquad_eq4","cat":"Cascaded Biquad","g_opt":10.6139,"g_fast":4.0314,"c64":7.5896,"c64fm":7.5818,"rs":8.1849,"f32":7.3036,"all64":7.5818,"sp_opt_c64":0.7151,"sp_fast_c64fm":1.8807,"sp_fast_all64":1.8807,"sp_fast_f32":1.8117,"err_opt":"1.19e-13","err_fast":"9.97e-14","err_f32":"1.70e-04","passes":["LA4-BiQuad-AVX512","FMA","ChunkVec-32"],"b_fast":4.15},{"id":"04_quad_svf","short":"quad_svf","cat":"Parallel ZDF SVF","g_opt":4.5779,"g_fast":3.1393,"c64":6.7609,"c64fm":6.749,"rs":4.4204,"f32":7.2781,"all64":4.4204,"sp_opt_c64":1.4768,"sp_fast_c64fm":2.1498,"sp_fast_all64":1.4081,"sp_fast_f32":2.3183,"err_opt":"4.00e-15","err_fast":"3.97e-15","err_f32":"1.79e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":3.46},{"id":"05_svf_lfo_mod","short":"svf_lfo_mod","cat":"Time-Varying IIR","g_opt":32.7532,"g_fast":9.9897,"c64":25.246,"c64fm":25.285,"rs":25.4339,"f32":23.4317,"all64":25.246,"sp_opt_c64":0.7708,"sp_fast_c64fm":2.5311,"sp_fast_all64":2.5272,"sp_fast_f32":2.3456,"err_opt":"7.77e-16","err_fast":"7.77e-16","err_f32":"2.38e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":30.37},{"id":"06_lfo_chorus_delay","short":"lfo_chorus_delay","cat":"Modulated Delay","g_opt":13.8151,"g_fast":6.9546,"c64":13.0613,"c64fm":13.0561,"rs":14.227,"f32":8.5249,"all64":13.0561,"sp_opt_c64":0.9454,"sp_fast_c64fm":1.8774,"sp_fast_all64":1.8774,"sp_fast_f32":1.2258,"err_opt":"1.33e-15","err_fast":"2.28e-15","err_f32":"8.44e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":7.13},{"id":"07_fdn_reverb","short":"fdn_reverb","cat":"Delay Network","g_opt":2.8572,"g_fast":2.498,"c64":3.9942,"c64fm":3.8056,"rs":2.9078,"f32":3.4718,"all64":2.9078,"sp_opt_c64":1.3979,"sp_fast_c64fm":1.5235,"sp_fast_all64":1.1641,"sp_fast_f32":1.3899,"err_opt":"5.55e-17","err_fast":"5.55e-17","err_f32":"5.29e-08","passes":["FMA","ChunkVec-32"],"b_fast":3.02},{"id":"08_compressor_ff","short":"compressor_ff","cat":"Dynamics / Nonlinear","g_opt":15.7925,"g_fast":4.6777,"c64":15.9869,"c64fm":11.2789,"rs":16.0717,"f32":6.848,"all64":11.2789,"sp_opt_c64":1.0123,"sp_fast_c64fm":2.4112,"sp_fast_all64":2.4112,"sp_fast_f32":1.464,"err_opt":"6.66e-16","err_fast":"6.66e-16","err_f32":"2.70e-06","passes":["FMA","ChunkVec-32"],"b_fast":15.26},{"id":"09_poly8_synth","short":"poly8_synth","cat":"Poly Synth + Trig","g_opt":58.8735,"g_fast":9.2168,"c64":64.4594,"c64fm":64.4683,"rs":71.528,"f32":31.7673,"all64":64.4594,"sp_opt_c64":1.0949,"sp_fast_c64fm":6.9947,"sp_fast_all64":6.9937,"sp_fast_f32":3.4467,"err_opt":"3.33e-15","err_fast":"3.36e-15","err_f32":"7.50e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":9.21},{"id":"10_polyblep_ladder","short":"polyblep_ladder","cat":"Nonlinear Synth","g_opt":33.6797,"g_fast":31.3125,"c64":53.5883,"c64fm":53.588,"rs":61.4111,"f32":49.7381,"all64":53.588,"sp_opt_c64":1.5911,"sp_fast_c64fm":1.7114,"sp_fast_all64":1.7114,"sp_fast_f32":1.5884,"err_opt":"4.34e-15","err_fast":"4.37e-15","err_f32":"3.15e-04","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":32.16},{"id":"11_modal_bank16","short":"modal_bank16","cat":"Wide Filter Bank","g_opt":9.8289,"g_fast":6.8218,"c64":16.9949,"c64fm":16.481,"rs":26.021,"f32":15.9382,"all64":16.481,"sp_opt_c64":1.7291,"sp_fast_c64fm":2.4159,"sp_fast_all64":2.4159,"sp_fast_f32":2.3364,"err_opt":"4.24e-15","err_fast":"1.22e-14","err_f32":"5.88e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":6.45},{"id":"12_karplus_strong","short":"karplus_strong","cat":"Physical Modeling","g_opt":1.1728,"g_fast":1.0636,"c64":3.241,"c64fm":3.2639,"rs":1.8549,"f32":2.9328,"all64":1.8549,"sp_opt_c64":2.7634,"sp_fast_c64fm":3.0688,"sp_fast_all64":1.744,"sp_fast_f32":2.7575,"err_opt":"5.45e-15","err_fast":"5.45e-15","err_f32":"2.16e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":2.82}],"gm":{"opt_c64":1.2382,"fast_c64fm":2.6031,"opt_rs":1.1478,"fast_rs":2.4886,"fast_all64":2.2398,"fast_f32":2.0901},"wins":{"opt_c64":8,"fast_c64fm":12,"opt_rs":7,"fast_rs":12,"fast_all64":12,"fast_f32":12}},"64":{"rows":[{"id":"01_waveshaper_tanh","short":"waveshaper_tanh","cat":"Stateless SIMD","g_opt":7.2945,"g_fast":2.4956,"c64":7.289,"c64fm":7.3529,"rs":7.3695,"f32":4.4682,"all64":7.289,"sp_opt_c64":0.9992,"sp_fast_c64fm":2.9463,"sp_fast_all64":2.9207,"sp_fast_f32":1.7904,"err_opt":"1.11e-16","err_fast":"2.22e-16","err_f32":"1.26e-07","passes":["FMA","ChunkVec-32"],"b_fast":7.53},{"id":"02_one_pole_smooth","short":"one_pole_smooth","cat":"1-Pole IIR","g_opt":1.9425,"g_fast":0.8468,"c64":3.0012,"c64fm":2.9568,"rs":1.785,"f32":2.9212,"all64":1.785,"sp_opt_c64":1.545,"sp_fast_c64fm":3.4917,"sp_fast_all64":2.1079,"sp_fast_f32":3.4497,"err_opt":"5.55e-17","err_fast":"1.67e-16","err_f32":"4.64e-08","passes":["LA4-1Pole","FMA","ChunkVec-32"],"b_fast":0.7},{"id":"03_biquad_eq4","short":"biquad_eq4","cat":"Cascaded Biquad","g_opt":11.9687,"g_fast":5.4535,"c64":8.3593,"c64fm":8.2553,"rs":8.9338,"f32":7.7615,"all64":8.2553,"sp_opt_c64":0.6984,"sp_fast_c64fm":1.5137,"sp_fast_all64":1.5137,"sp_fast_f32":1.4232,"err_opt":"1.19e-13","err_fast":"9.97e-14","err_f32":"1.70e-04","passes":["LA4-BiQuad-AVX512","FMA","ChunkVec-32"],"b_fast":4.15},{"id":"04_quad_svf","short":"quad_svf","cat":"Parallel ZDF SVF","g_opt":4.6657,"g_fast":3.299,"c64":7.1764,"c64fm":7.1106,"rs":4.797,"f32":7.6335,"all64":4.797,"sp_opt_c64":1.5381,"sp_fast_c64fm":2.1554,"sp_fast_all64":1.454,"sp_fast_f32":2.3139,"err_opt":"4.00e-15","err_fast":"3.97e-15","err_f32":"1.79e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":3.46},{"id":"05_svf_lfo_mod","short":"svf_lfo_mod","cat":"Time-Varying IIR","g_opt":33.1015,"g_fast":10.3928,"c64":25.4191,"c64fm":25.4484,"rs":25.563,"f32":23.6275,"all64":25.4191,"sp_opt_c64":0.7679,"sp_fast_c64fm":2.4487,"sp_fast_all64":2.4458,"sp_fast_f32":2.2735,"err_opt":"7.77e-16","err_fast":"7.77e-16","err_f32":"2.38e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":30.37},{"id":"06_lfo_chorus_delay","short":"lfo_chorus_delay","cat":"Modulated Delay","g_opt":14.2076,"g_fast":7.2838,"c64":13.0967,"c64fm":13.1364,"rs":14.625,"f32":8.6667,"all64":13.0967,"sp_opt_c64":0.9218,"sp_fast_c64fm":1.8035,"sp_fast_all64":1.7981,"sp_fast_f32":1.1899,"err_opt":"1.33e-15","err_fast":"2.28e-15","err_f32":"8.44e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":7.13},{"id":"07_fdn_reverb","short":"fdn_reverb","cat":"Delay Network","g_opt":2.6339,"g_fast":2.3056,"c64":3.8009,"c64fm":3.8252,"rs":2.9906,"f32":3.6799,"all64":2.9906,"sp_opt_c64":1.4431,"sp_fast_c64fm":1.6591,"sp_fast_all64":1.2971,"sp_fast_f32":1.5961,"err_opt":"5.55e-17","err_fast":"5.55e-17","err_f32":"5.29e-08","passes":["FMA","ChunkVec-32"],"b_fast":3.02},{"id":"08_compressor_ff","short":"compressor_ff","cat":"Dynamics / Nonlinear","g_opt":15.8591,"g_fast":4.8686,"c64":16.349,"c64fm":11.5071,"rs":16.4042,"f32":6.8705,"all64":11.5071,"sp_opt_c64":1.0309,"sp_fast_c64fm":2.3635,"sp_fast_all64":2.3635,"sp_fast_f32":1.4112,"err_opt":"6.66e-16","err_fast":"6.66e-16","err_f32":"2.70e-06","passes":["FMA","ChunkVec-32"],"b_fast":15.26},{"id":"09_poly8_synth","short":"poly8_synth","cat":"Poly Synth + Trig","g_opt":59.3528,"g_fast":9.5713,"c64":65.2782,"c64fm":65.2084,"rs":72.2298,"f32":32.0244,"all64":65.2084,"sp_opt_c64":1.0998,"sp_fast_c64fm":6.8129,"sp_fast_all64":6.8129,"sp_fast_f32":3.3459,"err_opt":"3.33e-15","err_fast":"3.36e-15","err_f32":"7.50e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":9.21},{"id":"10_polyblep_ladder","short":"polyblep_ladder","cat":"Nonlinear Synth","g_opt":36.3937,"g_fast":34.0202,"c64":53.8835,"c64fm":55.6263,"rs":61.4415,"f32":51.6033,"all64":53.8835,"sp_opt_c64":1.4806,"sp_fast_c64fm":1.6351,"sp_fast_all64":1.5839,"sp_fast_f32":1.5168,"err_opt":"4.34e-15","err_fast":"4.37e-15","err_f32":"3.15e-04","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":32.16},{"id":"11_modal_bank16","short":"modal_bank16","cat":"Wide Filter Bank","g_opt":10.7971,"g_fast":8.1531,"c64":18.2852,"c64fm":17.9665,"rs":27.4681,"f32":16.4671,"all64":17.9665,"sp_opt_c64":1.6935,"sp_fast_c64fm":2.2036,"sp_fast_all64":2.2036,"sp_fast_f32":2.0197,"err_opt":"4.24e-15","err_fast":"1.22e-14","err_f32":"5.88e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":6.45},{"id":"12_karplus_strong","short":"karplus_strong","cat":"Physical Modeling","g_opt":1.396,"g_fast":1.3507,"c64":3.4897,"c64fm":3.5223,"rs":1.5153,"f32":3.0437,"all64":1.5153,"sp_opt_c64":2.4998,"sp_fast_c64fm":2.6078,"sp_fast_all64":1.1219,"sp_fast_f32":2.2534,"err_opt":"5.45e-15","err_fast":"5.45e-15","err_f32":"2.16e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":2.82}],"gm":{"opt_c64":1.2304,"fast_c64fm":2.4038,"opt_rs":1.117,"fast_rs":2.2461,"fast_all64":2.0292,"fast_f32":1.9412},"wins":{"opt_c64":8,"fast_c64fm":12,"opt_rs":9,"fast_rs":12,"fast_all64":12,"fast_f32":12}}},"por":{"512":{"rows":[{"id":"01_waveshaper_tanh","short":"waveshaper_tanh","cat":"Stateless SIMD","g_opt":8.4027,"g_fast":2.2424,"c64":7.8716,"c64fm":7.6556,"rs":8.3598,"f32":4.9624,"all64":7.6556,"sp_opt_c64":0.9368,"sp_fast_c64fm":3.414,"sp_fast_all64":3.414,"sp_fast_f32":2.2129,"err_opt":"0.00e+00","err_fast":"2.22e-16","err_f32":"1.62e-07","passes":["FMA","ChunkVec-32"],"b_fast":10.7},{"id":"02_one_pole_smooth","short":"one_pole_smooth","cat":"1-Pole IIR","g_opt":1.9082,"g_fast":0.6621,"c64":3.6961,"c64fm":3.6502,"rs":1.7738,"f32":3.5647,"all64":1.7738,"sp_opt_c64":1.9369,"sp_fast_c64fm":5.5134,"sp_fast_all64":2.6792,"sp_fast_f32":5.3842,"err_opt":"0.00e+00","err_fast":"1.67e-16","err_f32":"5.98e-08","passes":["LA4-1Pole","FMA","ChunkVec-32"],"b_fast":7.67},{"id":"03_biquad_eq4","short":"biquad_eq4","cat":"Cascaded Biquad","g_opt":11.639,"g_fast":4.4296,"c64":10.7634,"c64fm":10.3556,"rs":9.8414,"f32":8.696,"all64":9.8414,"sp_opt_c64":0.9248,"sp_fast_c64fm":2.3378,"sp_fast_all64":2.2217,"sp_fast_f32":1.9632,"err_opt":"1.29e-13","err_fast":"1.04e-13","err_f32":"1.72e-04","passes":["LA4-BiQuad-AVX512","FMA","ChunkVec-32"],"b_fast":4.7},{"id":"04_quad_svf","short":"quad_svf","cat":"Parallel ZDF SVF","g_opt":3.2428,"g_fast":3.2942,"c64":8.3585,"c64fm":8.3214,"rs":4.904,"f32":8.0508,"all64":4.904,"sp_opt_c64":2.5775,"sp_fast_c64fm":2.5261,"sp_fast_all64":1.4887,"sp_fast_f32":2.4439,"err_opt":"1.22e-15","err_fast":"1.11e-15","err_f32":"1.81e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":39.97},{"id":"05_svf_lfo_mod","short":"svf_lfo_mod","cat":"Time-Varying IIR","g_opt":33.2341,"g_fast":10.3068,"c64":27.0585,"c64fm":27.0087,"rs":24.1956,"f32":25.479,"all64":24.1956,"sp_opt_c64":0.8142,"sp_fast_c64fm":2.6205,"sp_fast_all64":2.3475,"sp_fast_f32":2.4721,"err_opt":"6.66e-16","err_fast":"6.66e-16","err_f32":"2.38e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":86.86},{"id":"06_lfo_chorus_delay","short":"lfo_chorus_delay","cat":"Modulated Delay","g_opt":21.1348,"g_fast":6.9749,"c64":14.7757,"c64fm":14.7813,"rs":15.4615,"f32":10.8237,"all64":14.7757,"sp_opt_c64":0.6991,"sp_fast_c64fm":2.1192,"sp_fast_all64":2.1184,"sp_fast_f32":1.5518,"err_opt":"1.33e-15","err_fast":"2.28e-15","err_f32":"8.44e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":86.23},{"id":"07_fdn_reverb","short":"fdn_reverb","cat":"Delay Network","g_opt":2.9042,"g_fast":2.0106,"c64":3.8005,"c64fm":3.788,"rs":3.033,"f32":3.4726,"all64":3.033,"sp_opt_c64":1.3086,"sp_fast_c64fm":1.884,"sp_fast_all64":1.5085,"sp_fast_f32":1.7272,"err_opt":"5.55e-17","err_fast":"5.55e-17","err_f32":"5.90e-08","passes":["FMA","ChunkVec-32"],"b_fast":18.96},{"id":"08_compressor_ff","short":"compressor_ff","cat":"Dynamics / Nonlinear","g_opt":15.3925,"g_fast":4.6417,"c64":16.0623,"c64fm":15.3549,"rs":18.1706,"f32":9.7343,"all64":15.3549,"sp_opt_c64":1.0435,"sp_fast_c64fm":3.308,"sp_fast_all64":3.308,"sp_fast_f32":2.0971,"err_opt":"1.67e-16","err_fast":"3.33e-16","err_f32":"2.41e-06","passes":["FMA","ChunkVec-32"],"b_fast":23.5},{"id":"09_poly8_synth","short":"poly8_synth","cat":"Poly Synth + Trig","g_opt":61.0473,"g_fast":9.2415,"c64":67.857,"c64fm":67.8348,"rs":66.1686,"f32":30.502,"all64":66.1686,"sp_opt_c64":1.1115,"sp_fast_c64fm":7.3402,"sp_fast_all64":7.16,"sp_fast_f32":3.3006,"err_opt":"3.33e-15","err_fast":"3.33e-15","err_f32":"7.50e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":271.84},{"id":"10_polyblep_ladder","short":"polyblep_ladder","cat":"Nonlinear Synth","g_opt":37.0944,"g_fast":31.6828,"c64":87.4377,"c64fm":85.2302,"rs":68.3908,"f32":89.9468,"all64":68.3908,"sp_opt_c64":2.3572,"sp_fast_c64fm":2.6901,"sp_fast_all64":2.1586,"sp_fast_f32":2.839,"err_opt":"4.34e-15","err_fast":"4.37e-15","err_f32":"3.15e-04","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":153.06},{"id":"11_modal_bank16","short":"modal_bank16","cat":"Wide Filter Bank","g_opt":11.0183,"g_fast":7.8008,"c64":24.987,"c64fm":25.077,"rs":24.5153,"f32":19.7378,"all64":24.5153,"sp_opt_c64":2.2678,"sp_fast_c64fm":3.2147,"sp_fast_all64":3.1427,"sp_fast_f32":2.5302,"err_opt":"3.66e-15","err_fast":"1.14e-14","err_f32":"6.64e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":186.84},{"id":"12_karplus_strong","short":"karplus_strong","cat":"Physical Modeling","g_opt":2.0508,"g_fast":1.1531,"c64":3.8751,"c64fm":4.1166,"rs":2.3278,"f32":3.8276,"all64":2.3278,"sp_opt_c64":1.8896,"sp_fast_c64fm":3.57,"sp_fast_all64":2.0187,"sp_fast_f32":3.3193,"err_opt":"5.46e-15","err_fast":"5.45e-15","err_f32":"2.16e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":19.06}],"gm":{"opt_c64":1.3533,"fast_c64fm":3.1263,"opt_rs":1.1205,"fast_rs":2.6092,"fast_all64":2.5444,"fast_f32":2.5099},"wins":{"opt_c64":8,"fast_c64fm":12,"opt_rs":7,"fast_rs":12,"fast_all64":12,"fast_f32":12}},"64":{"rows":[{"id":"01_waveshaper_tanh","short":"waveshaper_tanh","cat":"Stateless SIMD","g_opt":8.1809,"g_fast":2.4348,"c64":7.6538,"c64fm":7.7049,"rs":7.7867,"f32":4.6815,"all64":7.6538,"sp_opt_c64":0.9356,"sp_fast_c64fm":3.1646,"sp_fast_all64":3.1436,"sp_fast_f32":1.9228,"err_opt":"0.00e+00","err_fast":"2.22e-16","err_f32":"1.62e-07","passes":["FMA","ChunkVec-32"],"b_fast":10.7},{"id":"02_one_pole_smooth","short":"one_pole_smooth","cat":"1-Pole IIR","g_opt":2.0142,"g_fast":0.87,"c64":3.829,"c64fm":3.8767,"rs":1.8023,"f32":3.713,"all64":1.8023,"sp_opt_c64":1.901,"sp_fast_c64fm":4.4558,"sp_fast_all64":2.0716,"sp_fast_f32":4.2677,"err_opt":"0.00e+00","err_fast":"1.67e-16","err_f32":"5.98e-08","passes":["LA4-1Pole","FMA","ChunkVec-32"],"b_fast":7.67},{"id":"03_biquad_eq4","short":"biquad_eq4","cat":"Cascaded Biquad","g_opt":13.1885,"g_fast":5.499,"c64":11.1216,"c64fm":11.1576,"rs":10.6253,"f32":9.1821,"all64":10.6253,"sp_opt_c64":0.8433,"sp_fast_c64fm":2.029,"sp_fast_all64":1.9322,"sp_fast_f32":1.6698,"err_opt":"1.29e-13","err_fast":"1.04e-13","err_f32":"1.72e-04","passes":["LA4-BiQuad-AVX512","FMA","ChunkVec-32"],"b_fast":4.7},{"id":"04_quad_svf","short":"quad_svf","cat":"Parallel ZDF SVF","g_opt":3.3649,"g_fast":3.4032,"c64":8.7117,"c64fm":8.7678,"rs":5.2799,"f32":8.3969,"all64":5.2799,"sp_opt_c64":2.589,"sp_fast_c64fm":2.5764,"sp_fast_all64":1.5515,"sp_fast_f32":2.4674,"err_opt":"1.22e-15","err_fast":"1.11e-15","err_f32":"1.81e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":39.97},{"id":"05_svf_lfo_mod","short":"svf_lfo_mod","cat":"Time-Varying IIR","g_opt":33.5453,"g_fast":10.763,"c64":27.0258,"c64fm":27.0241,"rs":24.2673,"f32":25.6686,"all64":24.2673,"sp_opt_c64":0.8057,"sp_fast_c64fm":2.5108,"sp_fast_all64":2.2547,"sp_fast_f32":2.3849,"err_opt":"6.66e-16","err_fast":"6.66e-16","err_f32":"2.38e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":86.86},{"id":"06_lfo_chorus_delay","short":"lfo_chorus_delay","cat":"Modulated Delay","g_opt":21.0519,"g_fast":7.0048,"c64":14.8189,"c64fm":14.7775,"rs":15.5608,"f32":10.9107,"all64":14.7775,"sp_opt_c64":0.7039,"sp_fast_c64fm":2.1096,"sp_fast_all64":2.1096,"sp_fast_f32":1.5576,"err_opt":"1.33e-15","err_fast":"2.28e-15","err_f32":"8.44e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":86.23},{"id":"07_fdn_reverb","short":"fdn_reverb","cat":"Delay Network","g_opt":3.2255,"g_fast":2.2708,"c64":3.9301,"c64fm":3.9484,"rs":3.0044,"f32":3.585,"all64":3.0044,"sp_opt_c64":1.2184,"sp_fast_c64fm":1.7388,"sp_fast_all64":1.3231,"sp_fast_f32":1.5788,"err_opt":"5.55e-17","err_fast":"5.55e-17","err_f32":"5.90e-08","passes":["FMA","ChunkVec-32"],"b_fast":18.96},{"id":"08_compressor_ff","short":"compressor_ff","cat":"Dynamics / Nonlinear","g_opt":15.4995,"g_fast":4.8458,"c64":16.3654,"c64fm":15.516,"rs":18.4856,"f32":10.0069,"all64":15.516,"sp_opt_c64":1.0559,"sp_fast_c64fm":3.2019,"sp_fast_all64":3.2019,"sp_fast_f32":2.0651,"err_opt":"1.67e-16","err_fast":"3.33e-16","err_f32":"2.41e-06","passes":["FMA","ChunkVec-32"],"b_fast":23.5},{"id":"09_poly8_synth","short":"poly8_synth","cat":"Poly Synth + Trig","g_opt":61.3975,"g_fast":9.6679,"c64":68.6037,"c64fm":68.8614,"rs":67.0573,"f32":30.949,"all64":67.0573,"sp_opt_c64":1.1174,"sp_fast_c64fm":7.1227,"sp_fast_all64":6.9361,"sp_fast_f32":3.2012,"err_opt":"3.33e-15","err_fast":"3.33e-15","err_f32":"7.50e-05","passes":["SoA-Lanes","Faithful-Trig","FMA","ChunkVec-32"],"b_fast":271.84},{"id":"10_polyblep_ladder","short":"polyblep_ladder","cat":"Nonlinear Synth","g_opt":38.3761,"g_fast":32.6328,"c64":86.4303,"c64fm":85.9022,"rs":68.6656,"f32":90.0548,"all64":68.6656,"sp_opt_c64":2.2522,"sp_fast_c64fm":2.6324,"sp_fast_all64":2.1042,"sp_fast_f32":2.7596,"err_opt":"4.34e-15","err_fast":"4.37e-15","err_f32":"3.15e-04","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":153.06},{"id":"11_modal_bank16","short":"modal_bank16","cat":"Wide Filter Bank","g_opt":12.0041,"g_fast":7.6933,"c64":26.7321,"c64fm":26.7035,"rs":26.4069,"f32":20.2178,"all64":26.4069,"sp_opt_c64":2.2269,"sp_fast_c64fm":3.471,"sp_fast_all64":3.4324,"sp_fast_f32":2.628,"err_opt":"3.66e-15","err_fast":"1.14e-14","err_f32":"6.64e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":186.84},{"id":"12_karplus_strong","short":"karplus_strong","cat":"Physical Modeling","g_opt":2.2864,"g_fast":1.364,"c64":4.2323,"c64fm":4.1037,"rs":2.3676,"f32":3.8325,"all64":2.3676,"sp_opt_c64":1.8511,"sp_fast_c64fm":3.0086,"sp_fast_all64":1.7358,"sp_fast_f32":2.8098,"err_opt":"5.46e-15","err_fast":"5.45e-15","err_f32":"2.16e-06","passes":["SoA-Lanes","FMA","ChunkVec-32"],"b_fast":19.06}],"gm":{"opt_c64":1.3254,"fast_c64fm":2.945007,"opt_rs":1.0911,"fast_rs":2.436,"fast_all64":2.387,"fast_f32":2.3382},"wins":{"opt_c64":8,"fast_c64fm":12,"opt_rs":6,"fast_rs":12,"fast_all64":12,"fast_f32":12}}},"beforeAfter":[{"id":"01_waveshaper_tanh","short":"waveshaper_tanh","cat":"Stateless SIMD","n_before":7.53,"n_after":2.285,"p_before":10.7,"p_after":2.242},{"id":"02_one_pole_smooth","short":"one_pole_smooth","cat":"1-Pole IIR","n_before":0.7,"n_after":0.661,"p_before":7.67,"p_after":0.662},{"id":"03_biquad_eq4","short":"biquad_eq4","cat":"Cascaded Biquad","n_before":4.15,"n_after":4.031,"p_before":4.7,"p_after":4.43},{"id":"04_quad_svf","short":"quad_svf","cat":"Parallel ZDF SVF","n_before":3.46,"n_after":3.139,"p_before":39.97,"p_after":3.294},{"id":"05_svf_lfo_mod","short":"svf_lfo_mod","cat":"Time-Varying IIR","n_before":30.37,"n_after":9.99,"p_before":86.86,"p_after":10.307},{"id":"06_lfo_chorus_delay","short":"lfo_chorus_delay","cat":"Modulated Delay","n_before":7.13,"n_after":6.955,"p_before":86.23,"p_after":6.975},{"id":"07_fdn_reverb","short":"fdn_reverb","cat":"Delay Network","n_before":3.02,"n_after":2.498,"p_before":18.96,"p_after":2.011},{"id":"08_compressor_ff","short":"compressor_ff","cat":"Dynamics / Nonlinear","n_before":15.26,"n_after":4.678,"p_before":23.5,"p_after":4.642},{"id":"09_poly8_synth","short":"poly8_synth","cat":"Poly Synth + Trig","n_before":9.21,"n_after":9.217,"p_before":271.84,"p_after":9.241},{"id":"10_polyblep_ladder","short":"polyblep_ladder","cat":"Nonlinear Synth","n_before":32.16,"n_after":31.313,"p_before":153.06,"p_after":31.683},{"id":"11_modal_bank16","short":"modal_bank16","cat":"Wide Filter Bank","n_before":6.45,"n_after":6.822,"p_before":186.84,"p_after":7.801},{"id":"12_karplus_strong","short":"karplus_strong","cat":"Physical Modeling","n_before":2.82,"n_after":1.064,"p_before":19.06,"p_after":1.153}]};
+const NS = "http://www.w3.org/2000/svg";
+let state = { target: "nat", bs: "512", view: "ns" };
+
+function el(tag, attrs, text) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, String(v));
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+
+function renderMain() {
+  const d = DATA[state.target][state.bs];
+  const rows = d.rows;
+  const svg = document.getElementById("mainSvg");
+  const leg = document.getElementById("mainLegend");
+  const title = document.getElementById("mainChartTitle");
+  const sub = document.getElementById("mainChartSub");
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+
+  const tLabel = state.target === "nat" ? "Native -march=native" : "Portable x86-64 (runtime AVX-512/AVX2+FMA)";
+  sub.textContent = `${tLabel} · @${state.bs} frames · gedk_fast beats All f64 (${d.wins.fast_all64}/12, ${d.gm.fast_all64.toFixed(2)}×), f64-fm (${d.wins.fast_c64fm}/12, ${d.gm.fast_c64fm.toFixed(2)}×), f32-fm (${d.wins.fast_f32}/12, ${d.gm.fast_f32.toFixed(2)}×)`;
+
+  const W = 880, H = 424;
+  const padL = 152, padR = 72, padT = 8, padB = 26;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const rowH = plotH / rows.length;
+
+  if (state.view === "ns") {
+    title.textContent = "Latency Comparison: gedk_fast vs Best Faust f64 vs Best Faust f32-fm (ns/sample, lower is better)";
+    leg.innerHTML = `
+      <span class="leg"><span class="sw" style="background:var(--gedk)"></span>gedk_fast (f64)</span>
+      <span class="leg"><span class="sw" style="background:var(--f64)"></span>Best Faust f64 (min of C++ strict, C++ -fm, Rust)</span>
+      <span class="leg"><span class="sw" style="background:var(--f32)"></span>Best Faust C++ f32-fm</span>
+    `;
+    const maxVal = Math.max(...rows.flatMap(r => [r.g_fast, r.all64, r.f32])) * 1.06;
+    const niceStep = maxVal > 60 ? 20 : maxVal > 35 ? 10 : 5;
+    const xMax = Math.ceil(maxVal / niceStep) * niceStep;
+    const xOf = v => padL + (v / xMax) * plotW;
+
+    for (let tk = 0; tk <= xMax; tk += niceStep) {
+      const x = xOf(tk);
+      svg.appendChild(el("line", {
+        x1: x, y1: padT, x2: x, y2: padT + plotH,
+        stroke: "var(--border)", "stroke-width": tk === 0 ? "1.2" : "1",
+        "stroke-dasharray": tk === 0 ? "none" : "3 3"
+      }));
+      svg.appendChild(el("text", {
+        x, y: H - 8, "text-anchor": "middle", "font-size": "10",
+        "font-family": "var(--font-mono, var(--mono))", fill: "var(--muted-foreground, var(--muted))"
+      }, tk + " ns"));
+    }
+
+    rows.forEach((r, idx) => {
+      const y0 = padT + idx * rowH;
+      const cy = y0 + rowH / 2;
+      if (idx % 2 === 0) {
+        svg.appendChild(el("rect", { x: 0, y: y0, width: W, height: rowH, fill: "var(--secondary, var(--surface-2))", opacity: "0.4" }));
+      }
+      svg.appendChild(el("text", {
+        x: padL - 10, y: cy + 3.5, "text-anchor": "end", "font-size": "11",
+        "font-family": "var(--font-mono, var(--mono))", fill: "var(--foreground, var(--fg))"
+      }, r.short));
+
+      const bars = [
+        { v: r.g_fast, y: cy - 11.5, c: "var(--gedk)", fw: "700" },
+        { v: r.all64,  y: cy - 3.5,  c: "var(--f64)",  fw: "400" },
+        { v: r.f32,    y: cy + 4.5,  c: "var(--f32)",  fw: "400" },
+      ];
+      bars.forEach(b => {
+        const bw = Math.max(2, xOf(b.v) - padL);
+        svg.appendChild(el("rect", { x: padL, y: b.y, width: bw, height: 6.5, rx: 1.5, fill: b.c, opacity: "0.92" }));
+      });
+      svg.appendChild(el("text", {
+        x: Math.max(xOf(r.g_fast), xOf(r.all64), xOf(r.f32)) + 6, y: cy + 3.5,
+        "text-anchor": "start", "font-size": "10", "font-weight": "700",
+        "font-family": "var(--font-mono, var(--mono))", fill: "var(--gedk)"
+      }, r.sp_fast_all64.toFixed(2) + "×"));
+    });
+  } else {
+    title.textContent = "Speedup Ratio vs Best Faust f64 & f32-fm (log scale, > 1.0× means gedk_fast is faster)";
+    leg.innerHTML = `
+      <span class="leg"><span class="sw" style="background:var(--gedk)"></span>gedk_fast vs Best Faust f64</span>
+      <span class="leg"><span class="sw" style="background:var(--f32)"></span>gedk_fast (f64) vs Best Faust C++ f32-fm</span>
+    `;
+    const minL = Math.log2(0.8), maxL = Math.log2(8.0);
+    const xOf = v => padL + ((Math.log2(Math.max(0.8, Math.min(8.0, v))) - minL) / (maxL - minL)) * plotW;
+    const xOne = xOf(1.0);
+    [1.0, 2.0, 4.0, 8.0].forEach(tk => {
+      const x = xOf(tk);
+      svg.appendChild(el("line", {
+        x1: x, y1: padT, x2: x, y2: padT + plotH,
+        stroke: tk === 1.0 ? "var(--foreground, var(--fg))" : "var(--border)",
+        "stroke-width": tk === 1.0 ? "1.3" : "1",
+        "stroke-dasharray": tk === 1.0 ? "none" : "3 3",
+        opacity: tk === 1.0 ? "0.7" : "0.9"
+      }));
+      svg.appendChild(el("text", {
+        x, y: H - 8, "text-anchor": "middle", "font-size": "10",
+        "font-family": "var(--font-mono, var(--mono))",
+        fill: tk === 1.0 ? "var(--foreground, var(--fg))" : "var(--muted-foreground, var(--muted))",
+        "font-weight": tk === 1.0 ? "700" : "400"
+      }, tk + "×"));
+    });
+    const sorted = [...rows].sort((a, b) => b.sp_fast_all64 - a.sp_fast_all64);
+    sorted.forEach((r, idx) => {
+      const y0 = padT + idx * rowH;
+      const cy = y0 + rowH / 2;
+      if (idx % 2 === 0) {
+        svg.appendChild(el("rect", { x: 0, y: y0, width: W, height: rowH, fill: "var(--secondary, var(--surface-2))", opacity: "0.4" }));
+      }
+      svg.appendChild(el("text", {
+        x: padL - 10, y: cy + 3.5, "text-anchor": "end", "font-size": "11",
+        "font-family": "var(--font-mono, var(--mono))", fill: "var(--foreground, var(--fg))"
+      }, r.short));
+      const draw = (val, off, c) => {
+        const xv = xOf(val);
+        svg.appendChild(el("rect", { x: Math.min(xOne, xv), y: cy + off, width: Math.max(2, Math.abs(xv - xOne)), height: 8, rx: 2, fill: c, opacity: "0.92" }));
+      };
+      draw(r.sp_fast_all64, -8.5, "var(--gedk)");
+      draw(r.sp_fast_f32, 0.5, "var(--f32)");
+      svg.appendChild(el("text", {
+        x: Math.max(xOf(r.sp_fast_all64), xOf(r.sp_fast_f32)) + 6, y: cy + 3.5,
+        "text-anchor": "start", "font-size": "10", "font-family": "var(--font-mono, var(--mono))",
+        fill: "var(--muted-foreground, var(--muted))"
+      }, `${r.sp_fast_all64.toFixed(2)}× / ${r.sp_fast_f32.toFixed(2)}×`));
+    });
+  }
+
+  // Update table
+  document.getElementById("tblTitle").textContent =
+    `Exact Measured Timings — ${state.target === "nat" ? "Native" : "Portable x86-64"} @${state.bs} (median ns/sample)`;
+  const tbody = document.getElementById("tblBody");
+  tbody.innerHTML = rows.map(r => `
+    <tr>
+      <td>${r.id}</td>
+      <td>${r.g_opt.toFixed(2)}</td>
+      <td><strong>${r.g_fast.toFixed(2)}</strong></td>
+      <td>${r.c64.toFixed(2)}</td>
+      <td>${r.c64fm.toFixed(2)}</td>
+      <td>${r.rs.toFixed(2)}</td>
+      <td>${r.f32.toFixed(2)}</td>
+      <td><span class="pill">${r.sp_fast_all64.toFixed(2)}&times;</span></td>
+      <td><span class="pill">${r.sp_fast_f32.toFixed(2)}&times;</span></td>
+      <td>${r.err_fast}</td>
+    </tr>
+  `).join("");
+}
+
+function renderBvA() {
+  const svg = document.getElementById("bvaSvg");
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  // Highlight top 7 biggest wins (by max of native/portable self-speedup)
+  const items = DATA.beforeAfter.map(x => ({
+    short: x.short,
+    ng: x.n_before / x.n_after,
+    pg: x.p_before / x.p_after,
+  })).sort((a, b) => Math.max(b.ng, b.pg) - Math.max(a.ng, a.pg)).slice(0, 7);
+
+  const W = 460, H = 198, padL = 114, padR = 84, padT = 6, padB = 20;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const rowH = plotH / items.length;
+  const maxL = Math.log2(34);
+  const xOf = v => padL + (Math.log2(Math.max(1, v)) / maxL) * plotW;
+
+  [1, 2, 4, 8, 16, 32].forEach(tk => {
+    const x = xOf(tk);
+    svg.appendChild(el("line", { x1: x, y1: padT, x2: x, y2: padT + plotH, stroke: "var(--border)", "stroke-dasharray": tk === 1 ? "none" : "2 2" }));
+    svg.appendChild(el("text", { x, y: H - 5, "text-anchor": "middle", "font-size": "9.5", "font-family": "var(--font-mono, var(--mono))", fill: "var(--muted-foreground, var(--muted))" }, tk + "×"));
+  });
+
+  items.forEach((it, i) => {
+    const cy = padT + i * rowH + rowH / 2;
+    svg.appendChild(el("text", { x: padL - 7, y: cy + 3, "text-anchor": "end", "font-size": "10", "font-family": "var(--font-mono, var(--mono))", fill: "var(--foreground, var(--fg))" }, it.short));
+    svg.appendChild(el("rect", { x: padL, y: cy - 7, width: Math.max(2, xOf(it.ng) - padL), height: 6, rx: 1.5, fill: "var(--gedk)" }));
+    svg.appendChild(el("rect", { x: padL, y: cy + 0.5, width: Math.max(2, xOf(it.pg) - padL), height: 6, rx: 1.5, fill: "var(--por)" }));
+    svg.appendChild(el("text", { x: Math.max(xOf(it.ng), xOf(it.pg)) + 5, y: cy + 3, "text-anchor": "start", "font-size": "9.5", "font-family": "var(--font-mono, var(--mono))", fill: "var(--muted-foreground, var(--muted))" }, `${it.ng.toFixed(1)}× / ${it.pg.toFixed(1)}×`));
+  });
+}
+
+function bindTabs(containerId, key, attr) {
+  document.querySelectorAll(`#${containerId} .tab`).forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(`#${containerId} .tab`).forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state[key] = btn.dataset[attr];
+      renderMain();
+    });
+  });
+}
+
+bindTabs("targetTabs", "target", "target");
+bindTabs("bsTabs", "bs", "bs");
+bindTabs("viewTabs", "view", "view");
+renderMain();
+renderBvA();
+</script>
+</body>
+</html>

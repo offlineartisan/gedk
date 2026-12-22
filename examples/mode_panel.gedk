@@ -1,0 +1,35 @@
+// Two choice parameters, a drive mode and a cabinet. Its panel is the Rust view in
+// `mode_panel.panel.rs`.
+import { bus, createPlugin, useDsp, useParam } from "gedk/std";
+
+function ModePanel() {
+  const mode = useParam({
+    id: "mode",
+    name: "Mode",
+    choices: ["Clean", "Warm", "Hard", "Fuzz"],
+    default: 0,
+  });
+  useParam({
+    id: "cabinet",
+    name: "Cabinet",
+    choices: ["Open", "Closed", "Combo"],
+    default: 1,
+  });
+
+  useDsp(
+    (input: SignalBus<2>, p: { mode: Signal }): SignalBus<2> => {
+      const gain = 1 + p.mode * 0.25;
+      return bus(input[0] * gain, input[1] * gain);
+    },
+    { mode },
+  );
+  return null;
+}
+
+export default createPlugin(ModePanel, {
+  name: "Mode Panel",
+  description: "Mode Panel",
+  tags: ["utility", "ui"],
+  inputs: ["L", "R"],
+  outputs: ["L", "R"],
+});

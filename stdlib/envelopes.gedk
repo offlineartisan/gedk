@@ -1,0 +1,115 @@
+/**
+ * Envelope generators and level followers.
+ */
+
+import { clamp, onePoleCoef, safeNum } from "./math.gedk";
+
+function expStepCoef(ms: Signal): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const t = clamp(safeNum(ms, 10), 0.1, 60000);
+  // Reach ~99.3% in `t` ms (5 time constants).
+  return Math.exp(-5000 / (t * sr));
+}
+
+/**
+ * Gate/trigger-driven ADSR envelope generator returning a signal in `[0, 1]`.
+ *
+ * `attackMs`, `decayMs`, and `releaseMs` are clamped to `[0.1, 60000]` ms;
+ * `sustain` is clamped to `[0, 1]`.
+ */
+export function adsr(
+  gate: Signal,
+  attackMs: Signal,
+  decayMs: Signal,
+  sustain: Signal,
+  releaseMs: Signal,
+  trigger: Signal = 0,
+): Signal {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const g = select(safeNum(gate, 0) > 0.5, 1, 0);
+  const prevG = z1(g);
+  const trig = select(safeNum(trigger, 0) > 0.5, 1, 0);
+  const rising = select((g > 0.5 && prevG <= 0.5) || trig > 0.5, 1, 0);
+  const atkMs = clamp(safeNum(attackMs, 10), 0.1, 60000);
+  const atkInc = 1 / Math.max(1, atkMs * 0.001 * sr);
+  const decC = expStepCoef(decayMs);
+  const relC = expStepCoef(releaseMs);
+  const sus = clamp(safeNum(sustain, 0.7), 0, 1);
+
+  const state = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const level = prev[0];
+    const stage = prev[1]; // 0 = release/idle, 1 = attack, 2 = decay/sustain
+    const curStage = select(rising > 0.5, 1, select(g > 0.5, stage, 0));
+
+    const atkNext = level + atkInc;
+    const atkDone = atkNext >= 1;
+    const atkLevel = select(atkDone, 1, atkNext);
+    const atkStage = select(atkDone, 2, 1);
+
+    const decLevel = sus + (level - sus) * decC;
+    const relRaw = level * relC;
+    const relLevel = select(relRaw < 1e-9, 0, relRaw);
+
+    const nextLevel = select(
+      curStage > 1.5,
+      decLevel,
+      select(curStage > 0.5, atkLevel, relLevel),
+    );
+    const nextStage = select(
+      curStage > 1.5,
+      select(g > 0.5, 2, 0),
+      select(curStage > 0.5, select(g > 0.5, atkStage, 0), 0),
+    );
+    return bus(clamp(nextLevel, 0, 1), nextStage);
+  });
+
+  return state[0];
+}
+
+/** Attack-Release envelope generator in `[0, 1]` driven by `gate` and optional `trigger`. */
+export function ar(
+  gate: Signal,
+  attackMs: Signal,
+  releaseMs: Signal,
+  trigger: Signal = 0,
+): Signal {
+  return adsr(gate, attackMs, 10, 1, releaseMs, trigger);
+}
+
+/** Percussive exponential decay envelope in `[0, 1]` fired on `trigger > 0.5`. */
+export function decayEnv(trigger: Signal, decayMs: Signal): Signal {
+  const trig = select(safeNum(trigger, 0) > 0.5, 1, 0);
+  const c = expStepCoef(decayMs);
+  return feedback((prev: Signal): Signal => {
+    const decayed = prev * c;
+    const clean = select(decayed < 1e-9, 0, decayed);
+    return select(trig > 0.5, 1, clean);
+  });
+}
+
+/** Returns a peak envelope follower with separate `attackMs` and `releaseMs` time constants. */
+export function peakFollower(
+  attackMs: Signal = 5,
+  releaseMs: Signal = 80,
+): (x: Signal) => Signal {
+  return (x: Signal): Signal => {
+    const rect = Math.abs(safeNum(x, 0));
+    const atk = onePoleCoef(clamp(safeNum(attackMs, 5), 0.1, 60000));
+    const rel = onePoleCoef(clamp(safeNum(releaseMs, 80), 0.1, 60000));
+    return feedback((prev: Signal): Signal => {
+      const c = select(rect > prev, atk, rel);
+      return prev * c + rect * (1 - c);
+    });
+  };
+}
+
+/** Returns an exponential RMS envelope follower with window time constant `windowMs`. */
+export function rmsFollower(windowMs: Signal = 30): (x: Signal) => Signal {
+  return (x: Signal): Signal => {
+    const v = safeNum(x, 0);
+    const sq = v * v;
+    const c = onePoleCoef(clamp(safeNum(windowMs, 30), 0.1, 60000));
+    const meanSq = feedback((prev: Signal): Signal => prev * c + sq * (1 - c));
+    return Math.sqrt(Math.max(0, meanSq));
+  };
+}

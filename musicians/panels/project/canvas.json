@@ -1,0 +1,2747 @@
+{
+  "v": 3,
+  "title": "Music hardware taste studies",
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-20T22:22:35Z"
+  },
+  "launch": {
+    "view": "canvas"
+  },
+  "attachments": {},
+  "designSystems": [],
+  "pages": [
+    {
+      "id": "studies",
+      "name": "Studies 1280×720"
+    },
+    {
+      "id": "window",
+      "name": "Plugin window (natural size)"
+    },
+    {
+      "id": "live",
+      "name": "Live device 169 px"
+    },
+    {
+      "id": "linux",
+      "name": "Desktop app · Linux"
+    },
+    {
+      "id": "macos",
+      "name": "Desktop app · macOS"
+    },
+    {
+      "id": "windows",
+      "name": "Desktop app · Windows"
+    }
+  ],
+  "boards": {
+    "Main.dc.html": {
+      "page": "studies",
+      "title": "Voicing · after Roland",
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 720
+    },
+    "roland-spool.dc.html": {
+      "page": "studies",
+      "title": "Spool · after Roland",
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 720
+    },
+    "roland-calltime.dc.html": {
+      "page": "studies",
+      "title": "Calltime · after Roland",
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 720
+    },
+    "moog-voicing.dc.html": {
+      "page": "studies",
+      "title": "Voicing · after Moog",
+      "x": 0,
+      "y": 1120,
+      "w": 1280,
+      "h": 720
+    },
+    "moog-spool.dc.html": {
+      "page": "studies",
+      "title": "Spool · after Moog",
+      "x": 1360,
+      "y": 1120,
+      "w": 1280,
+      "h": 720
+    },
+    "moog-calltime.dc.html": {
+      "page": "studies",
+      "title": "Calltime · after Moog",
+      "x": 2720,
+      "y": 1120,
+      "w": 1280,
+      "h": 720
+    },
+    "yamaha-voicing.dc.html": {
+      "page": "studies",
+      "title": "Voicing · after Yamaha",
+      "x": 0,
+      "y": 2240,
+      "w": 1280,
+      "h": 720
+    },
+    "yamaha-spool.dc.html": {
+      "page": "studies",
+      "title": "Spool · after Yamaha",
+      "x": 1360,
+      "y": 2240,
+      "w": 1280,
+      "h": 720
+    },
+    "yamaha-calltime.dc.html": {
+      "page": "studies",
+      "title": "Calltime · after Yamaha",
+      "x": 2720,
+      "y": 2240,
+      "w": 1280,
+      "h": 720
+    },
+    "te-voicing.dc.html": {
+      "page": "studies",
+      "title": "Voicing · after Teenage Engineering",
+      "x": 0,
+      "y": 3360,
+      "w": 1280,
+      "h": 720
+    },
+    "te-spool.dc.html": {
+      "page": "studies",
+      "title": "Spool · after Teenage Engineering",
+      "x": 1360,
+      "y": 3360,
+      "w": 1280,
+      "h": 720
+    },
+    "te-calltime.dc.html": {
+      "page": "studies",
+      "title": "Calltime · after Teenage Engineering",
+      "x": 2720,
+      "y": 3360,
+      "w": 1280,
+      "h": 720
+    },
+    "buchla-voicing.dc.html": {
+      "page": "studies",
+      "title": "Voicing · after Buchla",
+      "x": 0,
+      "y": 4480,
+      "w": 1280,
+      "h": 720
+    },
+    "buchla-spool.dc.html": {
+      "page": "studies",
+      "title": "Spool · after Buchla",
+      "x": 1360,
+      "y": 4480,
+      "w": 1280,
+      "h": 720
+    },
+    "buchla-calltime.dc.html": {
+      "page": "studies",
+      "title": "Calltime · after Buchla",
+      "x": 2720,
+      "y": 4480,
+      "w": 1280,
+      "h": 720
+    },
+    "roland-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · after Roland",
+      "x": 0,
+      "y": 0,
+      "w": 533,
+      "h": 220
+    },
+    "roland-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · after Roland",
+      "x": 800,
+      "y": 0,
+      "w": 440,
+      "h": 220
+    },
+    "roland-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · after Roland",
+      "x": 1600,
+      "y": 0,
+      "w": 484,
+      "h": 220
+    },
+    "moog-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · after Moog",
+      "x": 0,
+      "y": 520,
+      "w": 560,
+      "h": 308
+    },
+    "moog-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · after Moog",
+      "x": 800,
+      "y": 520,
+      "w": 560,
+      "h": 269
+    },
+    "moog-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · after Moog",
+      "x": 1600,
+      "y": 520,
+      "w": 560,
+      "h": 274
+    },
+    "yamaha-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · after Yamaha",
+      "x": 0,
+      "y": 1040,
+      "w": 473,
+      "h": 258
+    },
+    "yamaha-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · after Yamaha",
+      "x": 800,
+      "y": 1040,
+      "w": 442,
+      "h": 234
+    },
+    "yamaha-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · after Yamaha",
+      "x": 1600,
+      "y": 1040,
+      "w": 440,
+      "h": 235
+    },
+    "te-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · after Teenage Engineering",
+      "x": 0,
+      "y": 1560,
+      "w": 491,
+      "h": 255
+    },
+    "te-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · after Teenage Engineering",
+      "x": 800,
+      "y": 1560,
+      "w": 440,
+      "h": 220
+    },
+    "te-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · after Teenage Engineering",
+      "x": 1600,
+      "y": 1560,
+      "w": 455,
+      "h": 220
+    },
+    "buchla-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · after Buchla",
+      "x": 0,
+      "y": 2080,
+      "w": 560,
+      "h": 260
+    },
+    "buchla-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · after Buchla",
+      "x": 800,
+      "y": 2080,
+      "w": 560,
+      "h": 260
+    },
+    "buchla-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · after Buchla",
+      "x": 1600,
+      "y": 2080,
+      "w": 560,
+      "h": 260
+    },
+    "broadcast-desk-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Broadcast Desk",
+      "x": 0,
+      "y": 2600,
+      "w": 560,
+      "h": 291
+    },
+    "broadcast-desk-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Broadcast Desk",
+      "x": 800,
+      "y": 2600,
+      "w": 560,
+      "h": 260
+    },
+    "broadcast-desk-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Broadcast Desk",
+      "x": 1600,
+      "y": 2600,
+      "w": 560,
+      "h": 274
+    },
+    "rational-hifi-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Rational Hi-Fi",
+      "x": 0,
+      "y": 3120,
+      "w": 478,
+      "h": 255
+    },
+    "rational-hifi-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Rational Hi-Fi",
+      "x": 800,
+      "y": 3120,
+      "w": 440,
+      "h": 220
+    },
+    "rational-hifi-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Rational Hi-Fi",
+      "x": 1600,
+      "y": 3120,
+      "w": 440,
+      "h": 220
+    },
+    "split-flap-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Split-Flap",
+      "x": 0,
+      "y": 3640,
+      "w": 473,
+      "h": 258
+    },
+    "split-flap-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Split-Flap",
+      "x": 800,
+      "y": 3640,
+      "w": 442,
+      "h": 234
+    },
+    "split-flap-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Split-Flap",
+      "x": 1600,
+      "y": 3640,
+      "w": 440,
+      "h": 235
+    },
+    "mastering-rack-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Mastering Rack",
+      "x": 0,
+      "y": 4160,
+      "w": 560,
+      "h": 277
+    },
+    "mastering-rack-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Mastering Rack",
+      "x": 800,
+      "y": 4160,
+      "w": 560,
+      "h": 260
+    },
+    "mastering-rack-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Mastering Rack",
+      "x": 1600,
+      "y": 4160,
+      "w": 560,
+      "h": 260
+    },
+    "deco-cabinet-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Deco Cabinet",
+      "x": 0,
+      "y": 4680,
+      "w": 465,
+      "h": 258
+    },
+    "deco-cabinet-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Deco Cabinet",
+      "x": 800,
+      "y": 4680,
+      "w": 440,
+      "h": 234
+    },
+    "deco-cabinet-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Deco Cabinet",
+      "x": 1600,
+      "y": 4680,
+      "w": 440,
+      "h": 235
+    },
+    "arcade-phosphor-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Arcade Phosphor",
+      "x": 0,
+      "y": 5200,
+      "w": 473,
+      "h": 258
+    },
+    "arcade-phosphor-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Arcade Phosphor",
+      "x": 800,
+      "y": 5200,
+      "w": 442,
+      "h": 234
+    },
+    "arcade-phosphor-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Arcade Phosphor",
+      "x": 1600,
+      "y": 5200,
+      "w": 440,
+      "h": 235
+    },
+    "bench-instrument-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Bench Instrument",
+      "x": 0,
+      "y": 5720,
+      "w": 513,
+      "h": 234
+    },
+    "bench-instrument-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Bench Instrument",
+      "x": 800,
+      "y": 5720,
+      "w": 473,
+      "h": 220
+    },
+    "bench-instrument-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Bench Instrument",
+      "x": 1600,
+      "y": 5720,
+      "w": 503,
+      "h": 220
+    },
+    "playroom-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Playroom",
+      "x": 0,
+      "y": 6240,
+      "w": 547,
+      "h": 220
+    },
+    "playroom-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Playroom",
+      "x": 800,
+      "y": 6240,
+      "w": 440,
+      "h": 220
+    },
+    "playroom-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Playroom",
+      "x": 1600,
+      "y": 6240,
+      "w": 503,
+      "h": 220
+    },
+    "darkroom-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Darkroom",
+      "x": 0,
+      "y": 6760,
+      "w": 471,
+      "h": 258
+    },
+    "darkroom-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Darkroom",
+      "x": 800,
+      "y": 6760,
+      "w": 441,
+      "h": 234
+    },
+    "darkroom-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Darkroom",
+      "x": 1600,
+      "y": 6760,
+      "w": 440,
+      "h": 235
+    },
+    "kiln-ceramic-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Kiln Ceramic",
+      "x": 0,
+      "y": 7280,
+      "w": 453,
+      "h": 258
+    },
+    "kiln-ceramic-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Kiln Ceramic",
+      "x": 800,
+      "y": 7280,
+      "w": 440,
+      "h": 234
+    },
+    "kiln-ceramic-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Kiln Ceramic",
+      "x": 1600,
+      "y": 7280,
+      "w": 440,
+      "h": 235
+    },
+    "nixie-lab-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Nixie Lab",
+      "x": 0,
+      "y": 7800,
+      "w": 513,
+      "h": 234
+    },
+    "nixie-lab-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Nixie Lab",
+      "x": 800,
+      "y": 7800,
+      "w": 473,
+      "h": 220
+    },
+    "nixie-lab-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Nixie Lab",
+      "x": 1600,
+      "y": 7800,
+      "w": 503,
+      "h": 220
+    },
+    "field-radio-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Field Radio",
+      "x": 0,
+      "y": 8320,
+      "w": 507,
+      "h": 234
+    },
+    "field-radio-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Field Radio",
+      "x": 800,
+      "y": 8320,
+      "w": 470,
+      "h": 220
+    },
+    "field-radio-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Field Radio",
+      "x": 1600,
+      "y": 8320,
+      "w": 500,
+      "h": 220
+    },
+    "cyanotype-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Cyanotype",
+      "x": 0,
+      "y": 8840,
+      "w": 502,
+      "h": 255
+    },
+    "cyanotype-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Cyanotype",
+      "x": 800,
+      "y": 8840,
+      "w": 440,
+      "h": 220
+    },
+    "cyanotype-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Cyanotype",
+      "x": 1600,
+      "y": 8840,
+      "w": 471,
+      "h": 220
+    },
+    "factory-control-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Factory Control",
+      "x": 0,
+      "y": 9360,
+      "w": 513,
+      "h": 265
+    },
+    "factory-control-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Factory Control",
+      "x": 800,
+      "y": 9360,
+      "w": 440,
+      "h": 234
+    },
+    "factory-control-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Factory Control",
+      "x": 1600,
+      "y": 9360,
+      "w": 469,
+      "h": 235
+    },
+    "flight-deck-voicing-window.dc.html": {
+      "page": "window",
+      "title": "Voicing window · Flight Deck",
+      "x": 0,
+      "y": 9880,
+      "w": 609,
+      "h": 234
+    },
+    "flight-deck-spool-window.dc.html": {
+      "page": "window",
+      "title": "Spool window · Flight Deck",
+      "x": 800,
+      "y": 9880,
+      "w": 568,
+      "h": 220
+    },
+    "flight-deck-calltime-window.dc.html": {
+      "page": "window",
+      "title": "Calltime window · Flight Deck",
+      "x": 1600,
+      "y": 9880,
+      "w": 595,
+      "h": 220
+    },
+    "roland-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · after Roland",
+      "x": 0,
+      "y": 0,
+      "w": 432,
+      "h": 169
+    },
+    "roland-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · after Roland",
+      "x": 800,
+      "y": 0,
+      "w": 312,
+      "h": 169
+    },
+    "roland-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · after Roland",
+      "x": 1600,
+      "y": 0,
+      "w": 385,
+      "h": 169
+    },
+    "moog-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · after Moog",
+      "x": 0,
+      "y": 400,
+      "w": 455,
+      "h": 169
+    },
+    "moog-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · after Moog",
+      "x": 800,
+      "y": 400,
+      "w": 419,
+      "h": 169
+    },
+    "moog-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · after Moog",
+      "x": 1600,
+      "y": 400,
+      "w": 499,
+      "h": 169
+    },
+    "yamaha-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · after Yamaha",
+      "x": 0,
+      "y": 800,
+      "w": 444,
+      "h": 169
+    },
+    "yamaha-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · after Yamaha",
+      "x": 800,
+      "y": 800,
+      "w": 411,
+      "h": 169
+    },
+    "yamaha-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · after Yamaha",
+      "x": 1600,
+      "y": 800,
+      "w": 503,
+      "h": 169
+    },
+    "te-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · after Teenage Engineering",
+      "x": 0,
+      "y": 1200,
+      "w": 402,
+      "h": 169
+    },
+    "te-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · after Teenage Engineering",
+      "x": 800,
+      "y": 1200,
+      "w": 293,
+      "h": 169
+    },
+    "te-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · after Teenage Engineering",
+      "x": 1600,
+      "y": 1200,
+      "w": 375,
+      "h": 169
+    },
+    "buchla-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · after Buchla",
+      "x": 0,
+      "y": 1600,
+      "w": 371,
+      "h": 169
+    },
+    "buchla-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · after Buchla",
+      "x": 800,
+      "y": 1600,
+      "w": 340,
+      "h": 169
+    },
+    "buchla-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · after Buchla",
+      "x": 1600,
+      "y": 1600,
+      "w": 426,
+      "h": 169
+    },
+    "broadcast-desk-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Broadcast Desk",
+      "x": 0,
+      "y": 2000,
+      "w": 481,
+      "h": 169
+    },
+    "broadcast-desk-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Broadcast Desk",
+      "x": 800,
+      "y": 2000,
+      "w": 372,
+      "h": 169
+    },
+    "broadcast-desk-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Broadcast Desk",
+      "x": 1600,
+      "y": 2000,
+      "w": 506,
+      "h": 169
+    },
+    "rational-hifi-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Rational Hi-Fi",
+      "x": 0,
+      "y": 2400,
+      "w": 387,
+      "h": 169
+    },
+    "rational-hifi-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Rational Hi-Fi",
+      "x": 800,
+      "y": 2400,
+      "w": 285,
+      "h": 169
+    },
+    "rational-hifi-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Rational Hi-Fi",
+      "x": 1600,
+      "y": 2400,
+      "w": 351,
+      "h": 169
+    },
+    "split-flap-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Split-Flap",
+      "x": 0,
+      "y": 2800,
+      "w": 444,
+      "h": 169
+    },
+    "split-flap-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Split-Flap",
+      "x": 800,
+      "y": 2800,
+      "w": 411,
+      "h": 169
+    },
+    "split-flap-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Split-Flap",
+      "x": 1600,
+      "y": 2800,
+      "w": 503,
+      "h": 169
+    },
+    "mastering-rack-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Mastering Rack",
+      "x": 0,
+      "y": 3200,
+      "w": 425,
+      "h": 169
+    },
+    "mastering-rack-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Mastering Rack",
+      "x": 800,
+      "y": 3200,
+      "w": 403,
+      "h": 169
+    },
+    "mastering-rack-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Mastering Rack",
+      "x": 1600,
+      "y": 3200,
+      "w": 531,
+      "h": 169
+    },
+    "deco-cabinet-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Deco Cabinet",
+      "x": 0,
+      "y": 3600,
+      "w": 439,
+      "h": 169
+    },
+    "deco-cabinet-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Deco Cabinet",
+      "x": 800,
+      "y": 3600,
+      "w": 405,
+      "h": 169
+    },
+    "deco-cabinet-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Deco Cabinet",
+      "x": 1600,
+      "y": 3600,
+      "w": 493,
+      "h": 169
+    },
+    "arcade-phosphor-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Arcade Phosphor",
+      "x": 0,
+      "y": 4000,
+      "w": 424,
+      "h": 169
+    },
+    "arcade-phosphor-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Arcade Phosphor",
+      "x": 800,
+      "y": 4000,
+      "w": 391,
+      "h": 169
+    },
+    "arcade-phosphor-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Arcade Phosphor",
+      "x": 1600,
+      "y": 4000,
+      "w": 483,
+      "h": 169
+    },
+    "bench-instrument-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Bench Instrument",
+      "x": 0,
+      "y": 4400,
+      "w": 420,
+      "h": 169
+    },
+    "bench-instrument-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Bench Instrument",
+      "x": 800,
+      "y": 4400,
+      "w": 381,
+      "h": 169
+    },
+    "bench-instrument-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Bench Instrument",
+      "x": 1600,
+      "y": 4400,
+      "w": 474,
+      "h": 169
+    },
+    "playroom-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Playroom",
+      "x": 0,
+      "y": 4800,
+      "w": 441,
+      "h": 169
+    },
+    "playroom-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Playroom",
+      "x": 800,
+      "y": 4800,
+      "w": 320,
+      "h": 169
+    },
+    "playroom-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Playroom",
+      "x": 1600,
+      "y": 4800,
+      "w": 403,
+      "h": 169
+    },
+    "darkroom-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Darkroom",
+      "x": 0,
+      "y": 5200,
+      "w": 422,
+      "h": 169
+    },
+    "darkroom-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Darkroom",
+      "x": 800,
+      "y": 5200,
+      "w": 390,
+      "h": 169
+    },
+    "darkroom-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Darkroom",
+      "x": 1600,
+      "y": 5200,
+      "w": 481,
+      "h": 169
+    },
+    "kiln-ceramic-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Kiln Ceramic",
+      "x": 0,
+      "y": 5600,
+      "w": 432,
+      "h": 169
+    },
+    "kiln-ceramic-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Kiln Ceramic",
+      "x": 800,
+      "y": 5600,
+      "w": 395,
+      "h": 169
+    },
+    "kiln-ceramic-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Kiln Ceramic",
+      "x": 1600,
+      "y": 5600,
+      "w": 478,
+      "h": 169
+    },
+    "nixie-lab-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Nixie Lab",
+      "x": 0,
+      "y": 6000,
+      "w": 420,
+      "h": 169
+    },
+    "nixie-lab-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Nixie Lab",
+      "x": 800,
+      "y": 6000,
+      "w": 386,
+      "h": 169
+    },
+    "nixie-lab-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Nixie Lab",
+      "x": 1600,
+      "y": 6000,
+      "w": 474,
+      "h": 169
+    },
+    "field-radio-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Field Radio",
+      "x": 0,
+      "y": 6400,
+      "w": 416,
+      "h": 169
+    },
+    "field-radio-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Field Radio",
+      "x": 800,
+      "y": 6400,
+      "w": 381,
+      "h": 169
+    },
+    "field-radio-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Field Radio",
+      "x": 1600,
+      "y": 6400,
+      "w": 467,
+      "h": 169
+    },
+    "cyanotype-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Cyanotype",
+      "x": 0,
+      "y": 6800,
+      "w": 409,
+      "h": 169
+    },
+    "cyanotype-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Cyanotype",
+      "x": 800,
+      "y": 6800,
+      "w": 297,
+      "h": 169
+    },
+    "cyanotype-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Cyanotype",
+      "x": 1600,
+      "y": 6800,
+      "w": 386,
+      "h": 169
+    },
+    "factory-control-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Factory Control",
+      "x": 0,
+      "y": 7200,
+      "w": 415,
+      "h": 169
+    },
+    "factory-control-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Factory Control",
+      "x": 800,
+      "y": 7200,
+      "w": 379,
+      "h": 169
+    },
+    "factory-control-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Factory Control",
+      "x": 1600,
+      "y": 7200,
+      "w": 464,
+      "h": 169
+    },
+    "flight-deck-voicing-live.dc.html": {
+      "page": "live",
+      "title": "Voicing Live device · Flight Deck",
+      "x": 0,
+      "y": 7600,
+      "w": 452,
+      "h": 169
+    },
+    "flight-deck-spool-live.dc.html": {
+      "page": "live",
+      "title": "Spool Live device · Flight Deck",
+      "x": 800,
+      "y": 7600,
+      "w": 420,
+      "h": 169
+    },
+    "flight-deck-calltime-live.dc.html": {
+      "page": "live",
+      "title": "Calltime Live device · Flight Deck",
+      "x": 1600,
+      "y": 7600,
+      "w": 511,
+      "h": 169
+    },
+    "plex-mainframe-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Plex Mainframe",
+      "x": 0,
+      "y": 0,
+      "w": 560,
+      "h": 340
+    },
+    "plex-mainframe-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Plex Mainframe",
+      "x": 640,
+      "y": 0,
+      "w": 520,
+      "h": 320
+    },
+    "plex-mainframe-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Plex Mainframe",
+      "x": 1240,
+      "y": 0,
+      "w": 540,
+      "h": 330
+    },
+    "graphite-pro-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Graphite Pro",
+      "x": 0,
+      "y": 520,
+      "w": 560,
+      "h": 340
+    },
+    "graphite-pro-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Graphite Pro",
+      "x": 640,
+      "y": 520,
+      "w": 520,
+      "h": 320
+    },
+    "graphite-pro-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Graphite Pro",
+      "x": 1240,
+      "y": 520,
+      "w": 540,
+      "h": 330
+    },
+    "metro-tile-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Metro Tile",
+      "x": 0,
+      "y": 1040,
+      "w": 560,
+      "h": 340
+    },
+    "metro-tile-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Metro Tile",
+      "x": 640,
+      "y": 1040,
+      "w": 520,
+      "h": 320
+    },
+    "metro-tile-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Metro Tile",
+      "x": 1240,
+      "y": 1040,
+      "w": 540,
+      "h": 330
+    },
+    "tonal-garden-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Tonal Garden",
+      "x": 0,
+      "y": 1560,
+      "w": 560,
+      "h": 340
+    },
+    "tonal-garden-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Tonal Garden",
+      "x": 640,
+      "y": 1560,
+      "w": 520,
+      "h": 320
+    },
+    "tonal-garden-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Tonal Garden",
+      "x": 1240,
+      "y": 1560,
+      "w": 540,
+      "h": 330
+    },
+    "aubergine-shell-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Aubergine Shell",
+      "x": 0,
+      "y": 2080,
+      "w": 560,
+      "h": 340
+    },
+    "aubergine-shell-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Aubergine Shell",
+      "x": 640,
+      "y": 2080,
+      "w": 520,
+      "h": 320
+    },
+    "aubergine-shell-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Aubergine Shell",
+      "x": 1240,
+      "y": 2080,
+      "w": 540,
+      "h": 330
+    },
+    "terminal-amber-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Terminal Amber",
+      "x": 0,
+      "y": 2600,
+      "w": 560,
+      "h": 340
+    },
+    "terminal-amber-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Terminal Amber",
+      "x": 640,
+      "y": 2600,
+      "w": 520,
+      "h": 320
+    },
+    "terminal-amber-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Terminal Amber",
+      "x": 1240,
+      "y": 2600,
+      "w": 540,
+      "h": 330
+    },
+    "flat-pack-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Flat Pack",
+      "x": 0,
+      "y": 3120,
+      "w": 560,
+      "h": 340
+    },
+    "flat-pack-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Flat Pack",
+      "x": 640,
+      "y": 3120,
+      "w": 520,
+      "h": 320
+    },
+    "flat-pack-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Flat Pack",
+      "x": 1240,
+      "y": 3120,
+      "w": 540,
+      "h": 330
+    },
+    "ledger-indigo-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Ledger Indigo",
+      "x": 0,
+      "y": 3640,
+      "w": 560,
+      "h": 340
+    },
+    "ledger-indigo-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Ledger Indigo",
+      "x": 640,
+      "y": 3640,
+      "w": 520,
+      "h": 320
+    },
+    "ledger-indigo-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Ledger Indigo",
+      "x": 1240,
+      "y": 3640,
+      "w": 540,
+      "h": 330
+    },
+    "night-shuffle-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Night Shuffle",
+      "x": 0,
+      "y": 4160,
+      "w": 560,
+      "h": 340
+    },
+    "night-shuffle-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Night Shuffle",
+      "x": 640,
+      "y": 4160,
+      "w": 520,
+      "h": 320
+    },
+    "night-shuffle-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Night Shuffle",
+      "x": 1240,
+      "y": 4160,
+      "w": 540,
+      "h": 330
+    },
+    "paper-block-voicing-linux.dc.html": {
+      "page": "linux",
+      "title": "Voicing on Linux · Paper Block",
+      "x": 0,
+      "y": 4680,
+      "w": 560,
+      "h": 340
+    },
+    "paper-block-spool-linux.dc.html": {
+      "page": "linux",
+      "title": "Spool on Linux · Paper Block",
+      "x": 640,
+      "y": 4680,
+      "w": 520,
+      "h": 320
+    },
+    "paper-block-calltime-linux.dc.html": {
+      "page": "linux",
+      "title": "Calltime on Linux · Paper Block",
+      "x": 1240,
+      "y": 4680,
+      "w": 540,
+      "h": 330
+    },
+    "plex-mainframe-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Plex Mainframe",
+      "x": 0,
+      "y": 0,
+      "w": 560,
+      "h": 340
+    },
+    "plex-mainframe-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Plex Mainframe",
+      "x": 640,
+      "y": 0,
+      "w": 520,
+      "h": 320
+    },
+    "plex-mainframe-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Plex Mainframe",
+      "x": 1240,
+      "y": 0,
+      "w": 540,
+      "h": 330
+    },
+    "graphite-pro-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Graphite Pro",
+      "x": 0,
+      "y": 520,
+      "w": 560,
+      "h": 340
+    },
+    "graphite-pro-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Graphite Pro",
+      "x": 640,
+      "y": 520,
+      "w": 520,
+      "h": 320
+    },
+    "graphite-pro-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Graphite Pro",
+      "x": 1240,
+      "y": 520,
+      "w": 540,
+      "h": 330
+    },
+    "metro-tile-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Metro Tile",
+      "x": 0,
+      "y": 1040,
+      "w": 560,
+      "h": 340
+    },
+    "metro-tile-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Metro Tile",
+      "x": 640,
+      "y": 1040,
+      "w": 520,
+      "h": 320
+    },
+    "metro-tile-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Metro Tile",
+      "x": 1240,
+      "y": 1040,
+      "w": 540,
+      "h": 330
+    },
+    "tonal-garden-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Tonal Garden",
+      "x": 0,
+      "y": 1560,
+      "w": 560,
+      "h": 340
+    },
+    "tonal-garden-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Tonal Garden",
+      "x": 640,
+      "y": 1560,
+      "w": 520,
+      "h": 320
+    },
+    "tonal-garden-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Tonal Garden",
+      "x": 1240,
+      "y": 1560,
+      "w": 540,
+      "h": 330
+    },
+    "aubergine-shell-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Aubergine Shell",
+      "x": 0,
+      "y": 2080,
+      "w": 560,
+      "h": 340
+    },
+    "aubergine-shell-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Aubergine Shell",
+      "x": 640,
+      "y": 2080,
+      "w": 520,
+      "h": 320
+    },
+    "aubergine-shell-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Aubergine Shell",
+      "x": 1240,
+      "y": 2080,
+      "w": 540,
+      "h": 330
+    },
+    "terminal-amber-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Terminal Amber",
+      "x": 0,
+      "y": 2600,
+      "w": 560,
+      "h": 340
+    },
+    "terminal-amber-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Terminal Amber",
+      "x": 640,
+      "y": 2600,
+      "w": 520,
+      "h": 320
+    },
+    "terminal-amber-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Terminal Amber",
+      "x": 1240,
+      "y": 2600,
+      "w": 540,
+      "h": 330
+    },
+    "flat-pack-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Flat Pack",
+      "x": 0,
+      "y": 3120,
+      "w": 560,
+      "h": 340
+    },
+    "flat-pack-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Flat Pack",
+      "x": 640,
+      "y": 3120,
+      "w": 520,
+      "h": 320
+    },
+    "flat-pack-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Flat Pack",
+      "x": 1240,
+      "y": 3120,
+      "w": 540,
+      "h": 330
+    },
+    "ledger-indigo-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Ledger Indigo",
+      "x": 0,
+      "y": 3640,
+      "w": 560,
+      "h": 340
+    },
+    "ledger-indigo-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Ledger Indigo",
+      "x": 640,
+      "y": 3640,
+      "w": 520,
+      "h": 320
+    },
+    "ledger-indigo-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Ledger Indigo",
+      "x": 1240,
+      "y": 3640,
+      "w": 540,
+      "h": 330
+    },
+    "night-shuffle-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Night Shuffle",
+      "x": 0,
+      "y": 4160,
+      "w": 560,
+      "h": 340
+    },
+    "night-shuffle-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Night Shuffle",
+      "x": 640,
+      "y": 4160,
+      "w": 520,
+      "h": 320
+    },
+    "night-shuffle-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Night Shuffle",
+      "x": 1240,
+      "y": 4160,
+      "w": 540,
+      "h": 330
+    },
+    "paper-block-voicing-macos.dc.html": {
+      "page": "macos",
+      "title": "Voicing on macOS · Paper Block",
+      "x": 0,
+      "y": 4680,
+      "w": 560,
+      "h": 340
+    },
+    "paper-block-spool-macos.dc.html": {
+      "page": "macos",
+      "title": "Spool on macOS · Paper Block",
+      "x": 640,
+      "y": 4680,
+      "w": 520,
+      "h": 320
+    },
+    "paper-block-calltime-macos.dc.html": {
+      "page": "macos",
+      "title": "Calltime on macOS · Paper Block",
+      "x": 1240,
+      "y": 4680,
+      "w": 540,
+      "h": 330
+    },
+    "plex-mainframe-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Plex Mainframe",
+      "x": 0,
+      "y": 0,
+      "w": 560,
+      "h": 340
+    },
+    "plex-mainframe-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Plex Mainframe",
+      "x": 640,
+      "y": 0,
+      "w": 520,
+      "h": 320
+    },
+    "plex-mainframe-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Plex Mainframe",
+      "x": 1240,
+      "y": 0,
+      "w": 540,
+      "h": 330
+    },
+    "graphite-pro-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Graphite Pro",
+      "x": 0,
+      "y": 520,
+      "w": 560,
+      "h": 340
+    },
+    "graphite-pro-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Graphite Pro",
+      "x": 640,
+      "y": 520,
+      "w": 520,
+      "h": 320
+    },
+    "graphite-pro-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Graphite Pro",
+      "x": 1240,
+      "y": 520,
+      "w": 540,
+      "h": 330
+    },
+    "metro-tile-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Metro Tile",
+      "x": 0,
+      "y": 1040,
+      "w": 560,
+      "h": 340
+    },
+    "metro-tile-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Metro Tile",
+      "x": 640,
+      "y": 1040,
+      "w": 520,
+      "h": 320
+    },
+    "metro-tile-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Metro Tile",
+      "x": 1240,
+      "y": 1040,
+      "w": 540,
+      "h": 330
+    },
+    "tonal-garden-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Tonal Garden",
+      "x": 0,
+      "y": 1560,
+      "w": 560,
+      "h": 340
+    },
+    "tonal-garden-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Tonal Garden",
+      "x": 640,
+      "y": 1560,
+      "w": 520,
+      "h": 320
+    },
+    "tonal-garden-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Tonal Garden",
+      "x": 1240,
+      "y": 1560,
+      "w": 540,
+      "h": 330
+    },
+    "aubergine-shell-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Aubergine Shell",
+      "x": 0,
+      "y": 2080,
+      "w": 560,
+      "h": 340
+    },
+    "aubergine-shell-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Aubergine Shell",
+      "x": 640,
+      "y": 2080,
+      "w": 520,
+      "h": 320
+    },
+    "aubergine-shell-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Aubergine Shell",
+      "x": 1240,
+      "y": 2080,
+      "w": 540,
+      "h": 330
+    },
+    "terminal-amber-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Terminal Amber",
+      "x": 0,
+      "y": 2600,
+      "w": 560,
+      "h": 340
+    },
+    "terminal-amber-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Terminal Amber",
+      "x": 640,
+      "y": 2600,
+      "w": 520,
+      "h": 320
+    },
+    "terminal-amber-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Terminal Amber",
+      "x": 1240,
+      "y": 2600,
+      "w": 540,
+      "h": 330
+    },
+    "flat-pack-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Flat Pack",
+      "x": 0,
+      "y": 3120,
+      "w": 560,
+      "h": 340
+    },
+    "flat-pack-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Flat Pack",
+      "x": 640,
+      "y": 3120,
+      "w": 520,
+      "h": 320
+    },
+    "flat-pack-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Flat Pack",
+      "x": 1240,
+      "y": 3120,
+      "w": 540,
+      "h": 330
+    },
+    "ledger-indigo-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Ledger Indigo",
+      "x": 0,
+      "y": 3640,
+      "w": 560,
+      "h": 340
+    },
+    "ledger-indigo-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Ledger Indigo",
+      "x": 640,
+      "y": 3640,
+      "w": 520,
+      "h": 320
+    },
+    "ledger-indigo-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Ledger Indigo",
+      "x": 1240,
+      "y": 3640,
+      "w": 540,
+      "h": 330
+    },
+    "night-shuffle-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Night Shuffle",
+      "x": 0,
+      "y": 4160,
+      "w": 560,
+      "h": 340
+    },
+    "night-shuffle-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Night Shuffle",
+      "x": 640,
+      "y": 4160,
+      "w": 520,
+      "h": 320
+    },
+    "night-shuffle-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Night Shuffle",
+      "x": 1240,
+      "y": 4160,
+      "w": 540,
+      "h": 330
+    },
+    "paper-block-voicing-windows.dc.html": {
+      "page": "windows",
+      "title": "Voicing on Windows · Paper Block",
+      "x": 0,
+      "y": 4680,
+      "w": 560,
+      "h": 340
+    },
+    "paper-block-spool-windows.dc.html": {
+      "page": "windows",
+      "title": "Spool on Windows · Paper Block",
+      "x": 640,
+      "y": 4680,
+      "w": 520,
+      "h": 320
+    },
+    "paper-block-calltime-windows.dc.html": {
+      "page": "windows",
+      "title": "Calltime on Windows · Paper Block",
+      "x": 1240,
+      "y": 4680,
+      "w": 540,
+      "h": 330
+    }
+  },
+  "notes": {
+    "row-roland": {
+      "page": "studies",
+      "x": 0,
+      "y": -260,
+      "text": "After Roland — grey enamel, red seven-segment readout, one row of colour-grouped rubber keys",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "row-moog": {
+      "page": "studies",
+      "x": 0,
+      "y": 860,
+      "text": "After Moog — walnut cheeks, black anodised panel, skirted knobs with machined inserts, amber lamps",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "row-yamaha": {
+      "page": "studies",
+      "x": 0,
+      "y": 1980,
+      "text": "After Yamaha — brushed steel, backlit LCD, membrane keys in colour fields",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "row-te": {
+      "page": "studies",
+      "x": 0,
+      "y": 3100,
+      "text": "After Teenage Engineering — bead-blasted aluminium, OLED, colour-matched encoders, sculpted keys",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "row-buchla": {
+      "page": "studies",
+      "x": 0,
+      "y": 4220,
+      "text": "After Buchla — cream modules with colour bands, slide pots, banana jacks, touch plates",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-roland": {
+      "page": "window",
+      "x": 0,
+      "y": -260,
+      "text": "After Roland — grey enamel, red seven-segment readout, one row of colour-grouped rubber keys",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-moog": {
+      "page": "window",
+      "x": 0,
+      "y": 260,
+      "text": "After Moog — walnut cheeks, black anodised panel, skirted knobs with machined inserts, amber lamps",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-yamaha": {
+      "page": "window",
+      "x": 0,
+      "y": 780,
+      "text": "After Yamaha — brushed steel, backlit LCD, membrane keys in colour fields",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-te": {
+      "page": "window",
+      "x": 0,
+      "y": 1300,
+      "text": "After Teenage Engineering — bead-blasted aluminium, OLED, colour-matched encoders, sculpted keys",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-buchla": {
+      "page": "window",
+      "x": 0,
+      "y": 1820,
+      "text": "After Buchla — cream modules with colour bands, slide pots, banana jacks, touch plates",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-broadcast-desk": {
+      "page": "window",
+      "x": 0,
+      "y": 2340,
+      "text": "Broadcast Desk — Olive-slate console: cream VUs over channel strips with long faders, square caps with a lit slit, grey dot-scaled knobs.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-rational-hifi": {
+      "page": "window",
+      "x": 0,
+      "y": 2860,
+      "text": "Rational Hi-Fi — Flat warm-white software panel: a black slot display, mint arc knobs, one row of flat function buttons.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-split-flap": {
+      "page": "window",
+      "x": 0,
+      "y": 3380,
+      "text": "Split-Flap — Flat station-white software panel led by a split-flap board, red arc knobs, black fills for engaged buttons.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-mastering-rack": {
+      "page": "window",
+      "x": 0,
+      "y": 3900,
+      "text": "Mastering Rack — Black-anodised 19-inch rack unit with ears: machined silver knobs with numerals, blue glass keys, LED ladders in fixed zones.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-deco-cabinet": {
+      "page": "window",
+      "x": 0,
+      "y": 4420,
+      "text": "Deco Cabinet — Flat walnut-brown software panel: a dark tuning dial with a brass value arc, brass arc knobs, brass fills when engaged.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-arcade-phosphor": {
+      "page": "window",
+      "x": 0,
+      "y": 4940,
+      "text": "Arcade Phosphor — Flat obsidian software panel: a green phosphor scope, green arc knobs, flat buttons that fill green when engaged.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-bench-instrument": {
+      "page": "window",
+      "x": 0,
+      "y": 5460,
+      "text": "Bench Instrument — Flat putty software panel: a green-trace scope at left, sections in light panels, green arc knobs.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-playroom": {
+      "page": "window",
+      "x": 0,
+      "y": 5980,
+      "text": "Playroom — Flat cream software panel: a navy screen, warm arc knobs in four colours, one row of flat buttons grouped by job.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-darkroom": {
+      "page": "window",
+      "x": 0,
+      "y": 6500,
+      "text": "Darkroom — Flat charcoal software panel under a safelight: a ruby seven-segment readout, red arc knobs, amber fills.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-kiln-ceramic": {
+      "page": "window",
+      "x": 0,
+      "y": 7020,
+      "text": "Kiln Ceramic — Flat limestone software panel: a vellum readout, terracotta arc knobs and fills, lowercase print.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-nixie-lab": {
+      "page": "window",
+      "x": 0,
+      "y": 7540,
+      "text": "Nixie Lab — Flat slate-blue software panel: numbers in Nixie tubes, orange arc knobs, flat buttons that fill orange.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-field-radio": {
+      "page": "window",
+      "x": 0,
+      "y": 8060,
+      "text": "Field Radio — Flat olive software panel: an amber counter, red arc knobs, amber fills, red only for stop.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-cyanotype": {
+      "page": "window",
+      "x": 0,
+      "y": 8580,
+      "text": "Cyanotype — Flat Prussian-blue software panel: a white-on-blue readout, amber arc knobs, flat buttons that fill amber.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-factory-control": {
+      "page": "window",
+      "x": 0,
+      "y": 9100,
+      "text": "Factory Control — Flat ochre software panel: a green VFD, red arc knobs, flat buttons that fill green when engaged.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "win-flight-deck": {
+      "page": "window",
+      "x": 0,
+      "y": 9620,
+      "text": "Flight Deck — Flat cockpit-charcoal software panel: arc gauges, flat annunciators tinted only when true, green arc knobs and fills.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-roland": {
+      "page": "live",
+      "x": 0,
+      "y": -260,
+      "text": "After Roland — grey enamel, red seven-segment readout, one row of colour-grouped rubber keys",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-moog": {
+      "page": "live",
+      "x": 0,
+      "y": 140,
+      "text": "After Moog — walnut cheeks, black anodised panel, skirted knobs with machined inserts, amber lamps",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-yamaha": {
+      "page": "live",
+      "x": 0,
+      "y": 540,
+      "text": "After Yamaha — brushed steel, backlit LCD, membrane keys in colour fields",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-te": {
+      "page": "live",
+      "x": 0,
+      "y": 940,
+      "text": "After Teenage Engineering — bead-blasted aluminium, OLED, colour-matched encoders, sculpted keys",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-buchla": {
+      "page": "live",
+      "x": 0,
+      "y": 1340,
+      "text": "After Buchla — cream modules with colour bands, slide pots, banana jacks, touch plates",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-broadcast-desk": {
+      "page": "live",
+      "x": 0,
+      "y": 1740,
+      "text": "Broadcast Desk — Olive-slate console: cream VUs over channel strips with long faders, square caps with a lit slit, grey dot-scaled knobs.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-rational-hifi": {
+      "page": "live",
+      "x": 0,
+      "y": 2140,
+      "text": "Rational Hi-Fi — Flat warm-white software panel: a black slot display, mint arc knobs, one row of flat function buttons.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-split-flap": {
+      "page": "live",
+      "x": 0,
+      "y": 2540,
+      "text": "Split-Flap — Flat station-white software panel led by a split-flap board, red arc knobs, black fills for engaged buttons.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-mastering-rack": {
+      "page": "live",
+      "x": 0,
+      "y": 2940,
+      "text": "Mastering Rack — Black-anodised 19-inch rack unit with ears: machined silver knobs with numerals, blue glass keys, LED ladders in fixed zones.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-deco-cabinet": {
+      "page": "live",
+      "x": 0,
+      "y": 3340,
+      "text": "Deco Cabinet — Flat walnut-brown software panel: a dark tuning dial with a brass value arc, brass arc knobs, brass fills when engaged.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-arcade-phosphor": {
+      "page": "live",
+      "x": 0,
+      "y": 3740,
+      "text": "Arcade Phosphor — Flat obsidian software panel: a green phosphor scope, green arc knobs, flat buttons that fill green when engaged.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-bench-instrument": {
+      "page": "live",
+      "x": 0,
+      "y": 4140,
+      "text": "Bench Instrument — Flat putty software panel: a green-trace scope at left, sections in light panels, green arc knobs.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-playroom": {
+      "page": "live",
+      "x": 0,
+      "y": 4540,
+      "text": "Playroom — Flat cream software panel: a navy screen, warm arc knobs in four colours, one row of flat buttons grouped by job.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-darkroom": {
+      "page": "live",
+      "x": 0,
+      "y": 4940,
+      "text": "Darkroom — Flat charcoal software panel under a safelight: a ruby seven-segment readout, red arc knobs, amber fills.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-kiln-ceramic": {
+      "page": "live",
+      "x": 0,
+      "y": 5340,
+      "text": "Kiln Ceramic — Flat limestone software panel: a vellum readout, terracotta arc knobs and fills, lowercase print.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-nixie-lab": {
+      "page": "live",
+      "x": 0,
+      "y": 5740,
+      "text": "Nixie Lab — Flat slate-blue software panel: numbers in Nixie tubes, orange arc knobs, flat buttons that fill orange.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-field-radio": {
+      "page": "live",
+      "x": 0,
+      "y": 6140,
+      "text": "Field Radio — Flat olive software panel: an amber counter, red arc knobs, amber fills, red only for stop.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-cyanotype": {
+      "page": "live",
+      "x": 0,
+      "y": 6540,
+      "text": "Cyanotype — Flat Prussian-blue software panel: a white-on-blue readout, amber arc knobs, flat buttons that fill amber.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-factory-control": {
+      "page": "live",
+      "x": 0,
+      "y": 6940,
+      "text": "Factory Control — Flat ochre software panel: a green VFD, red arc knobs, flat buttons that fill green when engaged.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "live-flight-deck": {
+      "page": "live",
+      "x": 0,
+      "y": 7340,
+      "text": "Flight Deck — Flat cockpit-charcoal software panel: arc gauges, flat annunciators tinted only when true, green arc knobs and fills.",
+      "kind": "title1",
+      "maxW": 1600
+    },
+    "linux-plex-mainframe": {
+      "page": "linux",
+      "x": 0,
+      "y": -260,
+      "text": "Plex Mainframe — after IBM. Square white and cool-grey panels under a near-black shell header, IBM Plex type, 2 px blue rules on the selected row and panel, mono readouts, zero radius.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "linux-graphite-pro": {
+      "page": "linux",
+      "x": 0,
+      "y": 260,
+      "text": "Graphite Pro — after Apple pro apps. Graphite dark window with a blue-tinted sidebar, pill segmented controls and inset wells, 8 px radii, round white thumbs and one system-blue accent.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "linux-metro-tile": {
+      "page": "linux",
+      "x": 0,
+      "y": 780,
+      "text": "Metro Tile — after Microsoft Metro. Black canvas with edge-to-edge flat colour tiles, light lowercase type, square corners, large light numerals and white focus frames.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "linux-tonal-garden": {
+      "page": "linux",
+      "x": 0,
+      "y": 1300,
+      "text": "Tonal Garden — after Google Material You. Tonal surfaces from one green seed: tinted containers, pill buttons and a selected pill in the nav, 16 px cards, a round floating play action.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "linux-aubergine-shell": {
+      "page": "linux",
+      "x": 0,
+      "y": 1820,
+      "text": "Aubergine Shell — after Canonical Ubuntu. Warm-white content beside an aubergine header and launcher strip with orange running pips, Figtree type, 6 px radii and one orange accent.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "linux-terminal-amber": {
+      "page": "linux",
+      "x": 0,
+      "y": 2340,
+      "text": "Terminal Amber — after the Bloomberg Terminal. Black terminal grid in amber monospace, inverse amber header rows and a strip of colour-coded function keys, zero radius and dense tabular values.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "linux-flat-pack": {
+      "page": "linux",
+      "x": 0,
+      "y": 2860,
+      "text": "Flat Pack — after IKEA. Bold blue header over white, heavy Noto Sans numerals in yellow tags, numbered step circles, pill buttons and thick rounded sliders.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "linux-ledger-indigo": {
+      "page": "linux",
+      "x": 0,
+      "y": 3380,
+      "text": "Ledger Indigo — after Stripe. Near-white canvas in deep navy type with one indigo accent, a skewed band of OKLCH stripes from indigo to amber, Manrope numerals and 8 px radii.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "linux-night-shuffle": {
+      "page": "linux",
+      "x": 0,
+      "y": 3900,
+      "text": "Night Shuffle — after Spotify. Near-black layers with a cover-tinted header block, Figtree in heavy weights, pill chips, a large round green play button and thin white progress bars.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "linux-paper-block": {
+      "page": "linux",
+      "x": 0,
+      "y": 4420,
+      "text": "Paper Block — after Notion. Warm paper with soft ink, serif headings, drag handles on every row, pastel callout blocks at one OKLCH lightness and hairline 4 px radii.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-plex-mainframe": {
+      "page": "macos",
+      "x": 0,
+      "y": -260,
+      "text": "Plex Mainframe — after IBM. Square white and cool-grey panels under a near-black shell header, IBM Plex type, 2 px blue rules on the selected row and panel, mono readouts, zero radius.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-graphite-pro": {
+      "page": "macos",
+      "x": 0,
+      "y": 260,
+      "text": "Graphite Pro — after Apple pro apps. Graphite dark window with a blue-tinted sidebar, pill segmented controls and inset wells, 8 px radii, round white thumbs and one system-blue accent.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-metro-tile": {
+      "page": "macos",
+      "x": 0,
+      "y": 780,
+      "text": "Metro Tile — after Microsoft Metro. Black canvas with edge-to-edge flat colour tiles, light lowercase type, square corners, large light numerals and white focus frames.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-tonal-garden": {
+      "page": "macos",
+      "x": 0,
+      "y": 1300,
+      "text": "Tonal Garden — after Google Material You. Tonal surfaces from one green seed: tinted containers, pill buttons and a selected pill in the nav, 16 px cards, a round floating play action.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-aubergine-shell": {
+      "page": "macos",
+      "x": 0,
+      "y": 1820,
+      "text": "Aubergine Shell — after Canonical Ubuntu. Warm-white content beside an aubergine header and launcher strip with orange running pips, Figtree type, 6 px radii and one orange accent.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-terminal-amber": {
+      "page": "macos",
+      "x": 0,
+      "y": 2340,
+      "text": "Terminal Amber — after the Bloomberg Terminal. Black terminal grid in amber monospace, inverse amber header rows and a strip of colour-coded function keys, zero radius and dense tabular values.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-flat-pack": {
+      "page": "macos",
+      "x": 0,
+      "y": 2860,
+      "text": "Flat Pack — after IKEA. Bold blue header over white, heavy Noto Sans numerals in yellow tags, numbered step circles, pill buttons and thick rounded sliders.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-ledger-indigo": {
+      "page": "macos",
+      "x": 0,
+      "y": 3380,
+      "text": "Ledger Indigo — after Stripe. Near-white canvas in deep navy type with one indigo accent, a skewed band of OKLCH stripes from indigo to amber, Manrope numerals and 8 px radii.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-night-shuffle": {
+      "page": "macos",
+      "x": 0,
+      "y": 3900,
+      "text": "Night Shuffle — after Spotify. Near-black layers with a cover-tinted header block, Figtree in heavy weights, pill chips, a large round green play button and thin white progress bars.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "macos-paper-block": {
+      "page": "macos",
+      "x": 0,
+      "y": 4420,
+      "text": "Paper Block — after Notion. Warm paper with soft ink, serif headings, drag handles on every row, pastel callout blocks at one OKLCH lightness and hairline 4 px radii.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-plex-mainframe": {
+      "page": "windows",
+      "x": 0,
+      "y": -260,
+      "text": "Plex Mainframe — after IBM. Square white and cool-grey panels under a near-black shell header, IBM Plex type, 2 px blue rules on the selected row and panel, mono readouts, zero radius.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-graphite-pro": {
+      "page": "windows",
+      "x": 0,
+      "y": 260,
+      "text": "Graphite Pro — after Apple pro apps. Graphite dark window with a blue-tinted sidebar, pill segmented controls and inset wells, 8 px radii, round white thumbs and one system-blue accent.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-metro-tile": {
+      "page": "windows",
+      "x": 0,
+      "y": 780,
+      "text": "Metro Tile — after Microsoft Metro. Black canvas with edge-to-edge flat colour tiles, light lowercase type, square corners, large light numerals and white focus frames.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-tonal-garden": {
+      "page": "windows",
+      "x": 0,
+      "y": 1300,
+      "text": "Tonal Garden — after Google Material You. Tonal surfaces from one green seed: tinted containers, pill buttons and a selected pill in the nav, 16 px cards, a round floating play action.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-aubergine-shell": {
+      "page": "windows",
+      "x": 0,
+      "y": 1820,
+      "text": "Aubergine Shell — after Canonical Ubuntu. Warm-white content beside an aubergine header and launcher strip with orange running pips, Figtree type, 6 px radii and one orange accent.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-terminal-amber": {
+      "page": "windows",
+      "x": 0,
+      "y": 2340,
+      "text": "Terminal Amber — after the Bloomberg Terminal. Black terminal grid in amber monospace, inverse amber header rows and a strip of colour-coded function keys, zero radius and dense tabular values.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-flat-pack": {
+      "page": "windows",
+      "x": 0,
+      "y": 2860,
+      "text": "Flat Pack — after IKEA. Bold blue header over white, heavy Noto Sans numerals in yellow tags, numbered step circles, pill buttons and thick rounded sliders.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-ledger-indigo": {
+      "page": "windows",
+      "x": 0,
+      "y": 3380,
+      "text": "Ledger Indigo — after Stripe. Near-white canvas in deep navy type with one indigo accent, a skewed band of OKLCH stripes from indigo to amber, Manrope numerals and 8 px radii.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-night-shuffle": {
+      "page": "windows",
+      "x": 0,
+      "y": 3900,
+      "text": "Night Shuffle — after Spotify. Near-black layers with a cover-tinted header block, Figtree in heavy weights, pill chips, a large round green play button and thin white progress bars.",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "windows-paper-block": {
+      "page": "windows",
+      "x": 0,
+      "y": 4420,
+      "text": "Paper Block — after Notion. Warm paper with soft ink, serif headings, drag handles on every row, pastel callout blocks at one OKLCH lightness and hairline 4 px radii.",
+      "kind": "title1",
+      "maxW": 1800
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "roland-spool.dc.html",
+    "roland-calltime.dc.html",
+    "moog-voicing.dc.html",
+    "moog-spool.dc.html",
+    "moog-calltime.dc.html",
+    "yamaha-voicing.dc.html",
+    "yamaha-spool.dc.html",
+    "yamaha-calltime.dc.html",
+    "te-voicing.dc.html",
+    "te-spool.dc.html",
+    "te-calltime.dc.html",
+    "buchla-voicing.dc.html",
+    "buchla-spool.dc.html",
+    "buchla-calltime.dc.html",
+    "roland-voicing-window.dc.html",
+    "roland-spool-window.dc.html",
+    "roland-calltime-window.dc.html",
+    "moog-voicing-window.dc.html",
+    "moog-spool-window.dc.html",
+    "moog-calltime-window.dc.html",
+    "yamaha-voicing-window.dc.html",
+    "yamaha-spool-window.dc.html",
+    "yamaha-calltime-window.dc.html",
+    "te-voicing-window.dc.html",
+    "te-spool-window.dc.html",
+    "te-calltime-window.dc.html",
+    "buchla-voicing-window.dc.html",
+    "buchla-spool-window.dc.html",
+    "buchla-calltime-window.dc.html",
+    "broadcast-desk-voicing-window.dc.html",
+    "broadcast-desk-spool-window.dc.html",
+    "broadcast-desk-calltime-window.dc.html",
+    "rational-hifi-voicing-window.dc.html",
+    "rational-hifi-spool-window.dc.html",
+    "rational-hifi-calltime-window.dc.html",
+    "split-flap-voicing-window.dc.html",
+    "split-flap-spool-window.dc.html",
+    "split-flap-calltime-window.dc.html",
+    "mastering-rack-voicing-window.dc.html",
+    "mastering-rack-spool-window.dc.html",
+    "mastering-rack-calltime-window.dc.html",
+    "deco-cabinet-voicing-window.dc.html",
+    "deco-cabinet-spool-window.dc.html",
+    "deco-cabinet-calltime-window.dc.html",
+    "arcade-phosphor-voicing-window.dc.html",
+    "arcade-phosphor-spool-window.dc.html",
+    "arcade-phosphor-calltime-window.dc.html",
+    "bench-instrument-voicing-window.dc.html",
+    "bench-instrument-spool-window.dc.html",
+    "bench-instrument-calltime-window.dc.html",
+    "playroom-voicing-window.dc.html",
+    "playroom-spool-window.dc.html",
+    "playroom-calltime-window.dc.html",
+    "darkroom-voicing-window.dc.html",
+    "darkroom-spool-window.dc.html",
+    "darkroom-calltime-window.dc.html",
+    "kiln-ceramic-voicing-window.dc.html",
+    "kiln-ceramic-spool-window.dc.html",
+    "kiln-ceramic-calltime-window.dc.html",
+    "nixie-lab-voicing-window.dc.html",
+    "nixie-lab-spool-window.dc.html",
+    "nixie-lab-calltime-window.dc.html",
+    "field-radio-voicing-window.dc.html",
+    "field-radio-spool-window.dc.html",
+    "field-radio-calltime-window.dc.html",
+    "cyanotype-voicing-window.dc.html",
+    "cyanotype-spool-window.dc.html",
+    "cyanotype-calltime-window.dc.html",
+    "factory-control-voicing-window.dc.html",
+    "factory-control-spool-window.dc.html",
+    "factory-control-calltime-window.dc.html",
+    "flight-deck-voicing-window.dc.html",
+    "flight-deck-spool-window.dc.html",
+    "flight-deck-calltime-window.dc.html",
+    "roland-voicing-live.dc.html",
+    "roland-spool-live.dc.html",
+    "roland-calltime-live.dc.html",
+    "moog-voicing-live.dc.html",
+    "moog-spool-live.dc.html",
+    "moog-calltime-live.dc.html",
+    "yamaha-voicing-live.dc.html",
+    "yamaha-spool-live.dc.html",
+    "yamaha-calltime-live.dc.html",
+    "te-voicing-live.dc.html",
+    "te-spool-live.dc.html",
+    "te-calltime-live.dc.html",
+    "buchla-voicing-live.dc.html",
+    "buchla-spool-live.dc.html",
+    "buchla-calltime-live.dc.html",
+    "broadcast-desk-voicing-live.dc.html",
+    "broadcast-desk-spool-live.dc.html",
+    "broadcast-desk-calltime-live.dc.html",
+    "rational-hifi-voicing-live.dc.html",
+    "rational-hifi-spool-live.dc.html",
+    "rational-hifi-calltime-live.dc.html",
+    "split-flap-voicing-live.dc.html",
+    "split-flap-spool-live.dc.html",
+    "split-flap-calltime-live.dc.html",
+    "mastering-rack-voicing-live.dc.html",
+    "mastering-rack-spool-live.dc.html",
+    "mastering-rack-calltime-live.dc.html",
+    "deco-cabinet-voicing-live.dc.html",
+    "deco-cabinet-spool-live.dc.html",
+    "deco-cabinet-calltime-live.dc.html",
+    "arcade-phosphor-voicing-live.dc.html",
+    "arcade-phosphor-spool-live.dc.html",
+    "arcade-phosphor-calltime-live.dc.html",
+    "bench-instrument-voicing-live.dc.html",
+    "bench-instrument-spool-live.dc.html",
+    "bench-instrument-calltime-live.dc.html",
+    "playroom-voicing-live.dc.html",
+    "playroom-spool-live.dc.html",
+    "playroom-calltime-live.dc.html",
+    "darkroom-voicing-live.dc.html",
+    "darkroom-spool-live.dc.html",
+    "darkroom-calltime-live.dc.html",
+    "kiln-ceramic-voicing-live.dc.html",
+    "kiln-ceramic-spool-live.dc.html",
+    "kiln-ceramic-calltime-live.dc.html",
+    "nixie-lab-voicing-live.dc.html",
+    "nixie-lab-spool-live.dc.html",
+    "nixie-lab-calltime-live.dc.html",
+    "field-radio-voicing-live.dc.html",
+    "field-radio-spool-live.dc.html",
+    "field-radio-calltime-live.dc.html",
+    "cyanotype-voicing-live.dc.html",
+    "cyanotype-spool-live.dc.html",
+    "cyanotype-calltime-live.dc.html",
+    "factory-control-voicing-live.dc.html",
+    "factory-control-spool-live.dc.html",
+    "factory-control-calltime-live.dc.html",
+    "flight-deck-voicing-live.dc.html",
+    "flight-deck-spool-live.dc.html",
+    "flight-deck-calltime-live.dc.html",
+    "plex-mainframe-voicing-linux.dc.html",
+    "plex-mainframe-spool-linux.dc.html",
+    "plex-mainframe-calltime-linux.dc.html",
+    "graphite-pro-voicing-linux.dc.html",
+    "graphite-pro-spool-linux.dc.html",
+    "graphite-pro-calltime-linux.dc.html",
+    "metro-tile-voicing-linux.dc.html",
+    "metro-tile-spool-linux.dc.html",
+    "metro-tile-calltime-linux.dc.html",
+    "tonal-garden-voicing-linux.dc.html",
+    "tonal-garden-spool-linux.dc.html",
+    "tonal-garden-calltime-linux.dc.html",
+    "aubergine-shell-voicing-linux.dc.html",
+    "aubergine-shell-spool-linux.dc.html",
+    "aubergine-shell-calltime-linux.dc.html",
+    "terminal-amber-voicing-linux.dc.html",
+    "terminal-amber-spool-linux.dc.html",
+    "terminal-amber-calltime-linux.dc.html",
+    "flat-pack-voicing-linux.dc.html",
+    "flat-pack-spool-linux.dc.html",
+    "flat-pack-calltime-linux.dc.html",
+    "ledger-indigo-voicing-linux.dc.html",
+    "ledger-indigo-spool-linux.dc.html",
+    "ledger-indigo-calltime-linux.dc.html",
+    "night-shuffle-voicing-linux.dc.html",
+    "night-shuffle-spool-linux.dc.html",
+    "night-shuffle-calltime-linux.dc.html",
+    "paper-block-voicing-linux.dc.html",
+    "paper-block-spool-linux.dc.html",
+    "paper-block-calltime-linux.dc.html",
+    "plex-mainframe-voicing-macos.dc.html",
+    "plex-mainframe-spool-macos.dc.html",
+    "plex-mainframe-calltime-macos.dc.html",
+    "graphite-pro-voicing-macos.dc.html",
+    "graphite-pro-spool-macos.dc.html",
+    "graphite-pro-calltime-macos.dc.html",
+    "metro-tile-voicing-macos.dc.html",
+    "metro-tile-spool-macos.dc.html",
+    "metro-tile-calltime-macos.dc.html",
+    "tonal-garden-voicing-macos.dc.html",
+    "tonal-garden-spool-macos.dc.html",
+    "tonal-garden-calltime-macos.dc.html",
+    "aubergine-shell-voicing-macos.dc.html",
+    "aubergine-shell-spool-macos.dc.html",
+    "aubergine-shell-calltime-macos.dc.html",
+    "terminal-amber-voicing-macos.dc.html",
+    "terminal-amber-spool-macos.dc.html",
+    "terminal-amber-calltime-macos.dc.html",
+    "flat-pack-voicing-macos.dc.html",
+    "flat-pack-spool-macos.dc.html",
+    "flat-pack-calltime-macos.dc.html",
+    "ledger-indigo-voicing-macos.dc.html",
+    "ledger-indigo-spool-macos.dc.html",
+    "ledger-indigo-calltime-macos.dc.html",
+    "night-shuffle-voicing-macos.dc.html",
+    "night-shuffle-spool-macos.dc.html",
+    "night-shuffle-calltime-macos.dc.html",
+    "paper-block-voicing-macos.dc.html",
+    "paper-block-spool-macos.dc.html",
+    "paper-block-calltime-macos.dc.html",
+    "plex-mainframe-voicing-windows.dc.html",
+    "plex-mainframe-spool-windows.dc.html",
+    "plex-mainframe-calltime-windows.dc.html",
+    "graphite-pro-voicing-windows.dc.html",
+    "graphite-pro-spool-windows.dc.html",
+    "graphite-pro-calltime-windows.dc.html",
+    "metro-tile-voicing-windows.dc.html",
+    "metro-tile-spool-windows.dc.html",
+    "metro-tile-calltime-windows.dc.html",
+    "tonal-garden-voicing-windows.dc.html",
+    "tonal-garden-spool-windows.dc.html",
+    "tonal-garden-calltime-windows.dc.html",
+    "aubergine-shell-voicing-windows.dc.html",
+    "aubergine-shell-spool-windows.dc.html",
+    "aubergine-shell-calltime-windows.dc.html",
+    "terminal-amber-voicing-windows.dc.html",
+    "terminal-amber-spool-windows.dc.html",
+    "terminal-amber-calltime-windows.dc.html",
+    "flat-pack-voicing-windows.dc.html",
+    "flat-pack-spool-windows.dc.html",
+    "flat-pack-calltime-windows.dc.html",
+    "ledger-indigo-voicing-windows.dc.html",
+    "ledger-indigo-spool-windows.dc.html",
+    "ledger-indigo-calltime-windows.dc.html",
+    "night-shuffle-voicing-windows.dc.html",
+    "night-shuffle-spool-windows.dc.html",
+    "night-shuffle-calltime-windows.dc.html",
+    "paper-block-voicing-windows.dc.html",
+    "paper-block-spool-windows.dc.html",
+    "paper-block-calltime-windows.dc.html"
+  ],
+  "noteOrder": [
+    "row-roland",
+    "row-moog",
+    "row-yamaha",
+    "row-te",
+    "row-buchla",
+    "win-roland",
+    "win-moog",
+    "win-yamaha",
+    "win-te",
+    "win-buchla",
+    "win-broadcast-desk",
+    "win-rational-hifi",
+    "win-split-flap",
+    "win-mastering-rack",
+    "win-deco-cabinet",
+    "win-arcade-phosphor",
+    "win-bench-instrument",
+    "win-playroom",
+    "win-darkroom",
+    "win-kiln-ceramic",
+    "win-nixie-lab",
+    "win-field-radio",
+    "win-cyanotype",
+    "win-factory-control",
+    "win-flight-deck",
+    "live-roland",
+    "live-moog",
+    "live-yamaha",
+    "live-te",
+    "live-buchla",
+    "live-broadcast-desk",
+    "live-rational-hifi",
+    "live-split-flap",
+    "live-mastering-rack",
+    "live-deco-cabinet",
+    "live-arcade-phosphor",
+    "live-bench-instrument",
+    "live-playroom",
+    "live-darkroom",
+    "live-kiln-ceramic",
+    "live-nixie-lab",
+    "live-field-radio",
+    "live-cyanotype",
+    "live-factory-control",
+    "live-flight-deck",
+    "linux-plex-mainframe",
+    "linux-graphite-pro",
+    "linux-metro-tile",
+    "linux-tonal-garden",
+    "linux-aubergine-shell",
+    "linux-terminal-amber",
+    "linux-flat-pack",
+    "linux-ledger-indigo",
+    "linux-night-shuffle",
+    "linux-paper-block",
+    "macos-plex-mainframe",
+    "macos-graphite-pro",
+    "macos-metro-tile",
+    "macos-tonal-garden",
+    "macos-aubergine-shell",
+    "macos-terminal-amber",
+    "macos-flat-pack",
+    "macos-ledger-indigo",
+    "macos-night-shuffle",
+    "macos-paper-block",
+    "windows-plex-mainframe",
+    "windows-graphite-pro",
+    "windows-metro-tile",
+    "windows-tonal-garden",
+    "windows-aubergine-shell",
+    "windows-terminal-amber",
+    "windows-flat-pack",
+    "windows-ledger-indigo",
+    "windows-night-shuffle",
+    "windows-paper-block"
+  ]
+}

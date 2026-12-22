@@ -1,0 +1,569 @@
+/**
+ * Physical modeling resonators and exciters: modal resonator bank, waveguide string,
+ * and bow, blow, strike, and pluck exciters.
+ *
+ * All frequencies are in Hz, decay/envelope times in ms, triggers are rising-edge
+ * detected (`> 0.5`), and delay ceilings are compile-time constants sized for
+ * 44.1 kHz - 192 kHz operation.
+ *
+ * Portions derived from Mutable Instruments `eurorack`
+ * (`rings/dsp/resonator.cc`, `rings/dsp/string.cc`, `rings/dsp/plucker.h`,
+ * `rings/resources/lookup_tables.py`, `elements/dsp/exciter.cc`,
+ * `elements/dsp/tube.cc`).
+ * Copyright 2012-2021 Emilie Gillet, MIT License.
+ */
+
+import { svfLowpass } from "./filters.gedk";
+import {
+  clamp,
+  dcBlock,
+  onePoleCoef,
+  rateScaledCoef,
+  safeNum,
+  tanhClip,
+} from "./math.gedk";
+import { risingEdge } from "./modulation.gedk";
+import { noiseOsc } from "./osc.gedk";
+import { delayHermite, delayLinear } from "./time.gedk";
+
+/** Delay ceilings sized for 192 kHz operation down to MIDI 21 (27.5 Hz, 6982 samples). */
+const MAX_STRING_DELAY = 8192;
+const MAX_AP_DELAY = 4096;
+const MAX_TUBE_DELAY = 8192;
+const MAX_PLUCK_DELAY = 8192;
+
+function safeSr(): Signal {
+  return clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+}
+
+/** Deterministic uniform PRNG in `(0, 1)` using exact IEEE-754 integer Park-Miller LCG. */
+function prngUniform(seed: number): Signal {
+  const initSeed = Math.floor(clamp(safeNum(seed, 12345), 1, 2147483646));
+  const state = feedback((prev: Signal): Signal => {
+    const cur = select(prev < 0.5, initSeed, prev);
+    return (cur * 48271) % 2147483647;
+  });
+  return state / 2147483647;
+}
+
+/** Piecewise inharmonicity curve matching `rings/resources/lookup_tables.py` (`lut_stiffness`). */
+function stiffnessCurve(structure: Signal): Signal {
+  const s = clamp(safeNum(structure, 0.25), 0, 1);
+  const t = clamp((s - 0.3) / 0.6, 0, 1);
+  const u = clamp((s - 0.9) / 0.1, 0, 1);
+  const neg = -(0.25 - s) * 0.25;
+  const mid = 0.01 * Math.pow(10, 2.005 * t) - 0.01;
+  const hi = Math.min(2, 1.5 - 0.5 * Math.cos(Math.PI * u * u));
+  return select(s < 0.25, neg, select(s < 0.3, 0, select(s < 0.9, mid, hi)));
+}
+
+/** Single ZDF state-variable bandpass resonator mode (unnormalized peak gain = Q). */
+function modalModeBp(input: Signal, freqNorm: Signal, q: Signal): Signal {
+  const f = clamp(safeNum(freqNorm, 0.01), 0.0001, 0.485);
+  const qv = clamp(safeNum(q, 1), 0.5, 5e7);
+  const g = Math.tan(Math.PI * f);
+  const r = 1 / qv;
+  const h = 1 / (1 + r * g + g * g);
+  const inp = safeNum(input, 0);
+
+  const st = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+    const ic1 = prev[0];
+    const ic2 = prev[1];
+    const hp = (inp - (r + g) * ic1 - ic2) * h;
+    const bp = g * hp + ic1;
+    const nextIc1 = g * hp + bp;
+    const lp = g * bp + ic2;
+    const nextIc2 = g * bp + lp;
+    return bus(nextIc1, nextIc2, bp);
+  });
+  return st[2];
+}
+
+/**
+ * Compile-time recursive step across modes `modeIndex..numModes`.
+ * State tuple: `[harmonic, stretchFactor, stiffness, q, qLoss, oddSum, evenSum]`.
+ */
+function modalBankRecur(
+  state: SignalBus<7>,
+  scaledInput: Signal,
+  f0: Signal,
+  qLossDampingRate: Signal,
+  pos: Signal,
+  modeIndex: number,
+  numModes: number,
+): SignalBus<2> {
+  if (modeIndex >= numModes) {
+    return bus(state[5], state[6]);
+  }
+  const harmonic = state[0];
+  const stretchFactor = state[1];
+  const stiffness = state[2];
+  const q = state[3];
+  const qLoss = state[4];
+  const oddSum = state[5];
+  const evenSum = state[6];
+
+  const rawPartial = harmonic * stretchFactor;
+  const partialF = clamp(rawPartial, 0.0001, 0.485);
+  const nyquistGain = select(
+    rawPartial >= 0.485,
+    0,
+    clamp((0.485 - partialF) * 20, 0, 1),
+  );
+  const bp = modalModeBp(scaledInput, partialF, 1 + partialF * q);
+  const weight = 0.5 + 0.5 * Math.cos(2 * Math.PI * pos * modeIndex);
+  const contrib = bp * weight * nyquistGain;
+
+  const nextOdd = modeIndex % 2 === 0 ? oddSum + contrib : oddSum;
+  const nextEven = modeIndex % 2 === 0 ? evenSum : evenSum + contrib;
+
+  const nextStretch = stretchFactor + stiffness;
+  const nextStiffness = select(stiffness < 0, stiffness * 0.93, stiffness * 0.98);
+  const nextQ = q * qLoss;
+  const nextQLoss = qLoss + qLossDampingRate * (1 - qLoss);
+  const nextHarmonic = harmonic + f0;
+
+  return modalBankRecur(
+    bus(nextHarmonic, nextStretch, nextStiffness, nextQ, nextQLoss, nextOdd, nextEven),
+    scaledInput,
+    f0,
+    qLossDampingRate,
+    pos,
+    modeIndex + 1,
+    numModes,
+  );
+}
+
+/**
+ * Chatter-free rising-edge/gate exciter envelope spanning percussive (`shape < 0.4`),
+ * transition (`0.4 <= shape < 0.6`), and sustained (`shape >= 0.6`) zones.
+ *
+ * Uses rising-edge detection on `trigger` and `gate` so a held gate never retriggers
+ * when `sustain < 0.001` near `shape = 0.4` (D22(b) fix).
+ */
+function exciterEnv(gate: Signal, trigger: Signal, shape: Signal): Signal {
+  const gHi = safeNum(gate, 0) > 0.5;
+  const s = clamp(safeNum(shape, 0.7), 0, 1);
+  const trigEdge = risingEdge(trigger);
+  const gateEdge = risingEdge(gate);
+
+  const percussive = s < 0.4;
+  const transition = s >= 0.4 && s < 0.6;
+
+  const atkMs = select(
+    percussive,
+    8 + 60 * s,
+    select(transition, 32, 12 + 140 * (1 - s)),
+  );
+  const decMs = select(percussive, 40 + 350 * s, 90 + 180 * s);
+  const relMs = select(percussive, 40 + 250 * s, 60 + 200 * (1 - s));
+  const sustain = select(percussive, 0, select(transition, (s - 0.4) * 5, 1));
+
+  const atkPole = onePoleCoef(atkMs);
+  const decPole = onePoleCoef(decMs);
+  const relPole = onePoleCoef(relMs);
+
+  const startAttack = trigEdge > 0.5 || gateEdge > 0.5;
+
+  const st = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const prevEnv = prev[0];
+    const prevAtk = prev[1];
+    const inAtk = select(startAttack, 1, prevAtk);
+    const activeAtk = inAtk > 0.5 && (gHi || percussive);
+
+    const target = select(activeAtk, 1, select(gHi, sustain, 0));
+    const pole = select(activeAtk, atkPole, select(gHi, decPole, relPole));
+    const nextEnv = clamp(prevEnv * pole + target * (1 - pole), 0, 1);
+    const nextAtk = select(activeAtk && nextEnv < 0.95, 1, 0);
+    return bus(nextEnv, nextAtk);
+  });
+
+  return st[0];
+}
+
+/** Options for `modalBank`. */
+export interface ModalBankOpts {
+  /** Compile-time mode count in `1..=32` (default `24`). */
+  readonly modes?: number;
+  /** Inharmonicity / structure control in `[0, 1]` (`0.25..0.3` harmonic, `< 0.25` compressed, `> 0.3` stretched; default `0.25`). */
+  readonly stiffness?: Signal;
+  /** Upper-partial Q retention in `[0, 1]` (default `0.5`). */
+  readonly brightness?: Signal;
+  /** Mode Q / ring time control in `[0, 0.995]` (higher = longer ring; default `0.7`). */
+  readonly damping?: Signal;
+  /** Strike / excitation position in `[0, 1]` (`0.5` suppresses even partials; default `0.25`). */
+  readonly position?: Signal;
+}
+
+/** Options for `waveguideString`. */
+export interface WaveguideStringOpts {
+  /** Decay time (RT60) in milliseconds (`[10, 60000]`, default `2000`). */
+  readonly rt60Ms?: Signal;
+  /** High-frequency damping brightness in `[0, 1]` (default `0.5`). */
+  readonly brightness?: Signal;
+  /** Stiffness / bridge nonlinearity in `[-1, 1]` (`> 0` allpass stiffness, `< 0` curved bridge, `0` ideal string; default `0`). */
+  readonly dispersion?: Signal;
+  /** Pickup / comb auxiliary tap position in `[0, 1]` (default `0.25`). */
+  readonly position?: Signal;
+}
+
+/** Options for `bowExciter`. */
+export interface BowExciterOpts {
+  /** Velocity / amplitude scale in `[0, 1.5]` (default `1`). */
+  readonly velocity?: Signal;
+  /** Friction noise lowpass brightness in `[0, 1]` (`140 Hz..8960 Hz`, default `0.5`). */
+  readonly timbre?: Signal;
+  /** Bow excitation level in `[0, 1]` (default `1`). */
+  readonly level?: Signal;
+  /** Envelope contour shape in `[0, 1]` (`< 0.4` percussive, `0.4..0.6` transition, `>= 0.6` sustained; default `0.7`). */
+  readonly shape?: Signal;
+}
+
+/** Options for `blowExciter`. */
+export interface BlowExciterOpts {
+  /** Breath velocity / pressure scale in `[0, 1.5]` (default `1`). */
+  readonly velocity?: Signal;
+  /** Breath filter cutoff and tube brightness in `[0, 1]` (default `0.5`). */
+  readonly timbre?: Signal;
+  /** Breath turbulence / filter resonance in `[0, 1]` (default `0.5`). */
+  readonly flow?: Signal;
+  /** Breath-into-tube gain damping in `[0, 1]` (default `0.5`). */
+  readonly damping?: Signal;
+  /** Envelope contour shape in `[0, 1]` (default `0.7`). */
+  readonly shape?: Signal;
+}
+
+/** Options for `strikeExciter`. */
+export interface StrikeExciterOpts {
+  /** Strike velocity / amplitude scale in `[0, 1.5]` (default `1`). */
+  readonly velocity?: Signal;
+  /** Mallet cutoff brightness in `[0, 1]` (`200 Hz..~16 kHz` with level compensation; default `0.5`). */
+  readonly timbre?: Signal;
+  /** Mallet hardness / scrape noise & palm-mute balance in `[0, 1]` (default `0.5`). */
+  readonly hardness?: Signal;
+}
+
+/** Options for `pluckExciter`. */
+export interface PluckExciterOpts {
+  /** Lowpass filter cutoff frequency in Hz (`[20, 0.45 * sampleRate]`, default `4000`). */
+  readonly cutoffHz?: Signal;
+  /** Pluck position in `[0, 1]` controlling burst duration and comb feedback (default `0.25`). */
+  readonly position?: Signal;
+  /** Pluck velocity / amplitude scale in `[0, 1.5]` (default `1`). */
+  readonly velocity?: Signal;
+}
+
+/**
+ * Parallel modal resonator bank returning `[oddModes, evenModes]`.
+ *
+ * Uses a compile-time unrolled bank of ZDF bandpass resonators (`opts.modes` in `1..=32`,
+ * default `24`) with sample-rate-independent Q scaling and Nyquist partial fade.
+ */
+export function modalBank(
+  input: Signal,
+  freqHz: Signal,
+  opts?: ModalBankOpts,
+): SignalBus<2> {
+  const rawModes = opts?.modes ?? 24;
+  const numModes = rawModes < 1 ? 1 : rawModes > 32 ? 32 : Math.floor(rawModes);
+
+  const sr = safeSr();
+  const fHz = clamp(safeNum(freqHz, 220), 10, 192000);
+  const f0 = fHz / sr;
+  const s = clamp(safeNum(opts?.stiffness ?? 0.25, 0.25), 0, 1);
+  const b0 = clamp(safeNum(opts?.brightness ?? 0.5, 0.5), 0, 1);
+  const d = clamp(safeNum(opts?.damping ?? 0.7, 0.7), 0, 0.995);
+  const pos = clamp(safeNum(opts?.position ?? 0.25, 0.25), 0, 1);
+
+  const qBase = 500 * Math.pow(10, 4 * d) * (sr / 48000);
+  const oneMinusS = 1 - s;
+  const att2 = oneMinusS * oneMinusS;
+  const att4 = att2 * att2;
+  const att8 = att4 * att4;
+  const bright = b0 * (1 - 0.2 * att8);
+  const qLossInit = bright * (2 - bright) * 0.85 + 0.15;
+  const qLossDampingRate = s * (2 - s) * 0.1;
+
+  const scaledInput = safeNum(input, 0) * 0.25;
+  const initState = bus(f0, 1, stiffnessCurve(s), qBase, qLossInit, 0, 0);
+
+  return modalBankRecur(initState, scaledInput, f0, qLossDampingRate, pos, 0, numModes);
+}
+
+/**
+ * Externally excited waveguide string resonator returning `[main, aux]`.
+ *
+ * Uses 4-point Hermite fractional delay with exact bilinear lowpass phase compensation
+ * (accurate across MIDI 21-108 at 44.1-192 kHz), RT60-calibrated decay in milliseconds,
+ * dispersion allpass / curved-bridge nonlinearity, and bounded `tanhClip` feedback limiting.
+ */
+export function waveguideString(
+  input: Signal,
+  freqHz: Signal,
+  opts?: WaveguideStringOpts,
+): SignalBus<2> {
+  const sr = safeSr();
+  const inp = safeNum(input, 0);
+  const fHz = clamp(safeNum(freqHz, 220), 20, sr * 0.45);
+  const rt60 = clamp(safeNum(opts?.rt60Ms ?? 2000, 2000), 10, 60000);
+  const b = clamp(safeNum(opts?.brightness ?? 0.5, 0.5), 0, 1);
+  const disp = clamp(safeNum(opts?.dispersion ?? 0, 0), -1, 1);
+  const pos = clamp(safeNum(opts?.position ?? 0.25, 0.25), 0, 1);
+
+  const f0 = fHz / sr;
+  const period = clamp(sr / fHz, 4, MAX_STRING_DELAY - 4);
+  const rt60Samples = rt60 * 0.001 * sr;
+  const dampingCoef = Math.pow(10, clamp((-3 * period) / rt60Samples, -6, 0));
+
+  const firBright = b * b;
+  const h0 = (1 + firBright) * 0.5;
+  const h1 = (1 - firBright) * 0.25;
+
+  const dNorm = clamp(Math.log2(rt60 / 70) / 8, 0, 1);
+  const dampingCutoffSt = Math.min(24 + 48 * dNorm * dNorm + 24 * firBright, 84);
+  const dampF = clamp(f0 * Math.pow(2, dampingCutoffSt / 12), 0.0005, 0.47);
+  const gSvf = Math.tan(Math.PI * dampF);
+  const hSvf = 1 / (1 + 2 * gSvf + gSvf * gSvf);
+
+  // Exact bilinear phase delay (in samples) of the Q=0.5 2-pole ZDF SVF lowpass at f0.
+  const svfPhaseDelay = Math.atan(Math.tan(Math.PI * f0) / gSvf) / (Math.PI * f0);
+  // Subtract 1 sample for `feedback` and 1 sample for the symmetric 3-tap FIR.
+  const baseDelay = Math.max(1, period - 2 - svfPhaseDelay);
+
+  const stretchPoint = select(disp <= 0, 0, disp * (2 - disp) * 0.475);
+  const noiseAmtRaw = select(disp > 0.75, 4 * (disp - 0.75), 0);
+  const noiseAmount = noiseAmtRaw * noiseAmtRaw * 0.025;
+  const bridgeCurving = select(disp < 0, -disp, 0);
+  const acBlockAmount = bridgeCurving;
+  const bridgeGain = bridgeCurving * bridgeCurving * 0.01;
+  const apGain = (-0.618 * disp) / (0.15 + Math.abs(disp));
+
+  const nfRef = clamp(Math.pow(2, 4 * (b - 1)), 0.001, 0.5);
+  const nfCoef = rateScaledCoef(nfRef, 48000);
+  const rawDispNoise = noiseOsc(1337) / (0.2 + nfRef);
+  const dispNoise = feedback((prev: Signal): Signal => prev + nfCoef * (rawDispNoise - prev));
+
+  const dcPole = clamp(1 - (2 * Math.PI * 20) / sr, 0.5, 0.9999);
+
+  const loopState = feedback<8>((prev: SignalBus<8>): SignalBus<8> => {
+    const sPrev = prev[0];
+    const apPrev = prev[1];
+    const x1 = prev[2];
+    const x2 = prev[3];
+    const ic1 = prev[4];
+    const ic2 = prev[5];
+    const dcY = prev[6];
+    const dcX = prev[7];
+
+    const excess = Math.max(Math.abs(sPrev) - 0.025, 0);
+    const curvedBridge = 2 * excess * select(sPrev > 0, 1, -1.5);
+    const delayFm = clamp(1 + dispNoise * noiseAmount - curvedBridge * bridgeGain, 0.5, 1.5);
+    const modDelay = clamp(baseDelay * delayFm, 1, MAX_STRING_DELAY - 3);
+
+    const apDelay = modDelay * stretchPoint;
+    const mainDelay = modDelay - apDelay;
+    const useAp = disp > 0 && apDelay >= 4 && mainDelay >= 4;
+
+    const mainTapDelay = select(useAp, Math.max(1, mainDelay), modDelay);
+    const mainRead = delayHermite(sPrev, mainTapDelay, MAX_STRING_DELAY);
+    const apRead = delayLinear(apPrev, Math.max(0, apDelay - 1), MAX_AP_DELAY);
+    const apW = mainRead + apGain * apRead;
+    const apOut = apRead - apGain * apW;
+
+    const loopS0 = select(useAp, apOut, mainRead);
+    const nextApWrite = select(useAp, apW, 0);
+
+    const nextDcY = dcPole * dcY + loopS0 - dcX;
+    const loopS = loopS0 + acBlockAmount * (nextDcY - loopS0);
+
+    const x = loopS + inp;
+    const sFir = dampingCoef * (h0 * x1 + h1 * (x + x2));
+
+    const hp = (sFir - (2 + gSvf) * ic1 - ic2) * hSvf;
+    const bp = gSvf * hp + ic1;
+    const nextIc1 = gSvf * hp + bp;
+    const lp = gSvf * bp + ic2;
+    const nextIc2 = gSvf * bp + lp;
+
+    const s = tanhClip(lp * 0.25) * 4;
+    return bus(s, nextApWrite, x, x1, nextIc1, nextIc2, nextDcY, loopS0);
+  });
+
+  const sMain = loopState[0];
+  const clampedPos = 0.5 - 0.98 * Math.abs(pos - 0.5);
+  const combDelay = clamp(period * clampedPos, 1, MAX_STRING_DELAY - 2);
+  const sAux = delayLinear(sMain, combDelay, MAX_STRING_DELAY);
+
+  return bus(dcBlock(sMain, 20), dcBlock(sAux, 20));
+}
+
+/**
+ * Bowed friction noise exciter returning `[exciterAudio, bowStrength]`.
+ *
+ * Combines sample-rate-scaled telegraph rosin noise with a ZDF lowpass filter and
+ * a chatter-free rising-edge/gate envelope.
+ */
+export function bowExciter(
+  gate: Signal,
+  trigger: Signal,
+  opts?: BowExciterOpts,
+): SignalBus<2> {
+  const vel = clamp(safeNum(opts?.velocity ?? 1, 1), 0, 1.5);
+  const tim = clamp(safeNum(opts?.timbre ?? 0.5, 0.5), 0, 1);
+  const lvl = clamp(safeNum(opts?.level ?? 1, 1), 0, 1);
+  const shp = clamp(safeNum(opts?.shape ?? 0.7, 0.7), 0, 1);
+
+  const u = prngUniform(7919);
+  const flipProb = rateScaledCoef(0.0001 + 0.2401 * 0.125, 32000);
+  const particle = feedback((prev: Signal): Signal => {
+    const cur = select(Math.abs(prev) < 0.25, 0.5, prev);
+    return select(u < flipProb, -cur, cur);
+  });
+  const flow = particle + (u - 0.5 - particle) * 0.2401;
+
+  const cutoffHz = 140 * Math.pow(2, 6 * tim);
+  const filteredFlow = svfLowpass<1>(cutoffHz, 1 / 3)(bus(flow)).value();
+
+  const env = exciterEnv(gate, trigger, shp);
+  const bowStrength = env * vel * lvl;
+  const exciterAudio = filteredFlow * bowStrength * 1.8;
+
+  return bus(exciterAudio, bowStrength);
+}
+
+/**
+ * Blown breath + nonlinear reed-tube waveguide exciter returning filtered audio.
+ *
+ * Sized for 192 kHz low-note operation with `delayLinear`, sample-rate-scaled tube
+ * damping, chatter-free envelope, and DC blocking.
+ */
+export function blowExciter(
+  gate: Signal,
+  trigger: Signal,
+  freqHz: Signal,
+  opts?: BlowExciterOpts,
+): Signal {
+  const sr = safeSr();
+  const fHz = clamp(safeNum(freqHz, 220), 20, sr * 0.45);
+  const vel = clamp(safeNum(opts?.velocity ?? 1, 1), 0, 1.5);
+  const tim = clamp(safeNum(opts?.timbre ?? 0.5, 0.5), 0, 1);
+  const flw = clamp(safeNum(opts?.flow ?? 0.5, 0.5), 0, 1);
+  const damp = clamp(safeNum(opts?.damping ?? 0.5, 0.5), 0, 1);
+  const shp = clamp(safeNum(opts?.shape ?? 0.7, 0.7), 0, 1);
+
+  const breathNoise = noiseOsc(31337) * 0.5;
+  const breathCutoffHz = 160 * Math.pow(2, (74 * tim) / 12);
+  const breathQ = 0.7 + 3.5 * flw * flw;
+  const breathRes = clamp(1 - 0.5 / breathQ, 0, 0.98);
+  const breathJet = svfLowpass<1>(breathCutoffHz, breathRes)(bus(breathNoise)).value();
+
+  const env = exciterEnv(gate, trigger, shp);
+
+  const tubeDelay = clamp(sr / fHz - 1, 1, MAX_TUBE_DELAY - 2);
+  const tubeCutoffHz = clamp(
+    (fHz * (1 + 180 * tim * tim)) / (2 * Math.PI),
+    20,
+    Math.min(sr * 0.45, 22000),
+  );
+  const tubeLpf = clamp(1 - Math.exp((-2 * Math.PI * tubeCutoffHz) / sr), 0.0005, 0.98);
+
+  const tubeState = feedback<3>((prev: SignalBus<3>): SignalBus<3> => {
+    const prevWrite = prev[0];
+    const prevZero = prev[1];
+    const prevPole = prev[2];
+
+    const delayed = delayLinear(prevWrite, tubeDelay, MAX_TUBE_DELAY);
+    const breath = breathJet * (3.6 - 1.8 * damp) + 0.8 * env * vel;
+    const pressureDelta = -0.95 * (delayed * env + prevZero) - breath;
+    const reed = clamp(0.8 - 0.2 * pressureDelta, -1.5, 1.5);
+    const out = clamp(pressureDelta * reed + breath, -4, 4);
+    const nextPole = prevPole + tubeLpf * (out - prevPole);
+    const nextWrite = out * 0.5 * env;
+    const nextZero = delayed * env;
+    return bus(nextWrite, nextZero, nextPole);
+  });
+
+  const tubeOut = dcBlock(tubeState[2] * env, 20);
+  return (breathJet * 1.4 + tubeOut * 0.25) * env * vel;
+}
+
+/**
+ * Percussive mallet/strike exciter returning `[exciterAudio, palmMuteDamp]`.
+ *
+ * Rising-edge triggered impulse + exponentially decaying scrape noise through a
+ * level-compensated ZDF lowpass, plus a gate-controlled palm-mute damping signal.
+ */
+export function strikeExciter(
+  trigger: Signal,
+  gate: Signal,
+  opts?: StrikeExciterOpts,
+): SignalBus<2> {
+  const sr = safeSr();
+  const srScale = sr / 48000;
+  const vel = clamp(safeNum(opts?.velocity ?? 1, 1), 0, 1.5);
+  const tim = clamp(safeNum(opts?.timbre ?? 0.5, 0.5), 0, 1);
+  const hard = clamp(safeNum(opts?.hardness ?? 0.5, 0.5), 0, 1);
+  const gateHi = safeNum(gate, 0) > 0.5;
+  const edge = risingEdge(trigger);
+
+  const invTim = 1 - tim;
+  const impulse = select(edge > 0.5, (1.2 + 3.2 * invTim * invTim) * vel * srScale, 0);
+
+  const decayMs = 1.5 + 8.5 * hard;
+  const decayPole = onePoleCoef(decayMs);
+  const noiseEnv = feedback((prev: Signal): Signal =>
+    select(edge > 0.5, vel, prev * decayPole),
+  );
+  const noise = noiseOsc(104729) * noiseEnv * (0.25 + 0.55 * hard) * Math.sqrt(srScale);
+
+  const cutoffHz = 200 * Math.pow(2, (76 * tim) / 12);
+  const exciterAudio = svfLowpass<1>(cutoffHz, 1 / 3)(bus(impulse + noise)).value();
+
+  const dampRate = rateScaledCoef(0.05, 32000);
+  const dampState = feedback((prev: Signal): Signal =>
+    select(
+      edge > 0.5,
+      0,
+      select(gateHi, prev * (1 - dampRate), prev + dampRate * (1 - prev)),
+    ),
+  );
+  const palmMuteDamp = dampState * (1 - hard) * 0.12;
+
+  return bus(exciterAudio, palmMuteDamp);
+}
+
+/**
+ * Period-proportional Karplus-Strong pluck noise-burst + comb exciter.
+ *
+ * Rising-edge triggered with `cutoffHz` in Hz and 192 kHz-safe comb delay ceiling.
+ */
+export function pluckExciter(
+  trigger: Signal,
+  freqHz: Signal,
+  opts?: PluckExciterOpts,
+): Signal {
+  const sr = safeSr();
+  const fHz = clamp(safeNum(freqHz, 220), 20, sr * 0.45);
+  const cutHz = clamp(safeNum(opts?.cutoffHz ?? 4000, 4000), 20, sr * 0.45);
+  const pos = clamp(safeNum(opts?.position ?? 0.25, 0.25), 0, 1);
+  const vel = clamp(safeNum(opts?.velocity ?? 1, 1), 0, 1.5);
+  const edge = risingEdge(trigger);
+
+  const pluckSamples = clamp((sr / fHz) * (0.05 + 0.9 * pos), 4, MAX_PLUCK_DELAY - 2);
+
+  const counter = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const cur = select(edge > 0.5, pluckSamples, prev[0]);
+    const active = select(cur > 0.5, 1, 0);
+    const nextRem = select(cur > 0.5, cur - 1, 0);
+    return bus(nextRem, active);
+  });
+
+  const burst = select(counter[1] > 0.5, noiseOsc(4242) * vel, 0);
+  const combGain = (1 - pos) * 0.8;
+  const combDelay = Math.max(0, pluckSamples - 1);
+  const comb = feedback((prev: Signal): Signal =>
+    burst + combGain * delayLinear(prev, combDelay, MAX_PLUCK_DELAY),
+  );
+
+  return svfLowpass<1>(cutHz, 0.5)(bus(comb)).value();
+}

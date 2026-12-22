@@ -1,0 +1,303 @@
+/**
+ * Complete functional voice builders and MIDI-driven synthesizers:
+ * monophonic & polyphonic subtractive, 2-operator FM, Karplus-Strong pluck, and drum synths.
+ */
+
+import { adsr, decayEnv } from "./envelopes.gedk";
+import { svfLowpass } from "./filters.gedk";
+import { octavesToRatio } from "./lfo.gedk";
+import { clamp, lerp, safeNum, tanhClip } from "./math.gedk";
+import { noiseOsc, pulseOsc, sawOsc, sineOsc, subOsc, triOsc } from "./osc.gedk";
+
+export interface VoiceSignals {
+  readonly gate: Signal;
+  readonly note: Signal;
+  readonly freq: Signal;
+  readonly velocity: Signal;
+  readonly trigger: Signal;
+  readonly bend: Signal;
+}
+
+export interface SubtractiveVoiceOpts {
+  readonly waveform?: Signal;
+  readonly pulseWidth?: Signal;
+  readonly subLevel?: Signal;
+  readonly cutoff?: Signal;
+  readonly resonance?: Signal;
+  readonly envAmount?: Signal;
+  readonly attackMs?: Signal;
+  readonly decayMs?: Signal;
+  readonly sustain?: Signal;
+  readonly releaseMs?: Signal;
+  readonly bendRange?: Signal;
+  readonly pitchOctaves?: Signal;
+  readonly cutoffOctaves?: Signal;
+}
+
+export interface FmVoiceOpts {
+  readonly ratio?: Signal;
+  readonly index?: Signal;
+  readonly attackMs?: Signal;
+  readonly decayMs?: Signal;
+  readonly sustain?: Signal;
+  readonly releaseMs?: Signal;
+  readonly modDecayMs?: Signal;
+  readonly bendRange?: Signal;
+  readonly pitchOctaves?: Signal;
+}
+
+export interface PluckVoiceOpts {
+  readonly decay?: Signal;
+  readonly brightness?: Signal;
+  readonly bendRange?: Signal;
+  readonly pitchOctaves?: Signal;
+}
+
+export interface DrumSynthOpts {
+  readonly kickPitch?: Signal;
+  readonly kickDecayMs?: Signal;
+  readonly snareTone?: Signal;
+  readonly snareDecayMs?: Signal;
+  readonly hatDecayMs?: Signal;
+  readonly drive?: Signal;
+}
+
+/** Collects monophonic sample-accurate MIDI signals into a `VoiceSignals` record. */
+export function monoVoice(): VoiceSignals {
+  return {
+    gate: midiGate(),
+    note: midiNote(),
+    freq: midiFreq(),
+    velocity: midiVelocity(),
+    trigger: midiTrigger(),
+    bend: midiBend(),
+  };
+}
+
+function voiceSignalsAt(idx: number, voices: number): VoiceSignals {
+  return {
+    gate: midiVoiceGate(idx, voices),
+    note: midiVoiceNote(idx, voices),
+    freq: midiVoiceFreq(idx, voices),
+    velocity: midiVoiceVelocity(idx, voices),
+    trigger: midiVoiceTrigger(idx, voices),
+    bend: midiBend(),
+  };
+}
+
+function sumPolyVoices(
+  idx: number,
+  voices: number,
+  voiceFn: (voice: VoiceSignals) => SignalBus<2>,
+): SignalBus<2> {
+  const cur = voiceFn(voiceSignalsAt(idx, voices));
+  if (idx + 1 >= voices) {
+    return cur;
+  }
+  const rest = sumPolyVoices(idx + 1, voices, voiceFn);
+  return bus(cur[0] + rest[0], cur[1] + rest[1]);
+}
+
+/**
+ * Allocates `voices` (compile-time integer in `1..=16`) polyphonic voices using the compiler's
+ * sample-accurate voice allocator, sums their stereo outputs, and scales by `1 / Math.sqrt(voices)`.
+ */
+export function poly(
+  voices: number,
+  voiceFn: (voice: VoiceSignals) => SignalBus<2>,
+): SignalBus<2> {
+  if (voices < 1 || voices > 16 || Math.floor(voices) !== voices) {
+    // Delegate out-of-range / non-integer voice counts to `midiVoiceGate` for a clear `invalid-midi-voice` diagnostic.
+    const invalid = midiVoiceGate(0, voices);
+    return bus(invalid, invalid);
+  }
+  const sum = sumPolyVoices(0, voices, voiceFn);
+  const scale = 1 / Math.sqrt(voices);
+  return bus(sum[0] * scale, sum[1] * scale);
+}
+
+function voicePitchHz(voice: VoiceSignals, bendRange: Signal, pitchOctaves: Signal): Signal {
+  const br = clamp(safeNum(bendRange, 2), 0, 24);
+  const bendRatio = Math.pow(2, (safeNum(voice.bend, 0) * br) / 12);
+  const modRatio = octavesToRatio(safeNum(pitchOctaves, 0));
+  return clamp(safeNum(voice.freq, 261.6255653005986) * bendRatio * modRatio, 10, 20000);
+}
+
+/** Single subtractive synth voice: multi-shape osc + sub + ZDF SVF lowpass + ADSR amp/filter env. */
+export function subtractiveVoice(
+  voice: VoiceSignals,
+  opts?: SubtractiveVoiceOpts,
+): SignalBus<2> {
+  const wf = clamp(safeNum(opts?.waveform ?? 0, 0), 0, 3);
+  const pw = clamp(safeNum(opts?.pulseWidth ?? 0.5, 0.5), 0.05, 0.95);
+  const subLvl = clamp(safeNum(opts?.subLevel ?? 0.25, 0.25), 0, 1);
+  const baseCutoff = clamp(safeNum(opts?.cutoff ?? 1800, 1800), 20, 20000);
+  const res = clamp(safeNum(opts?.resonance ?? 0.25, 0.25), 0, 0.95);
+  const envAmt = clamp(safeNum(opts?.envAmount ?? 2.5, 2.5), -6, 6);
+  const atk = opts?.attackMs ?? 8;
+  const dec = opts?.decayMs ?? 180;
+  const sus = opts?.sustain ?? 0.65;
+  const rel = opts?.releaseMs ?? 220;
+  const freq = voicePitchHz(voice, opts?.bendRange ?? 2, opts?.pitchOctaves ?? 0);
+
+  const wSaw = sawOsc(freq);
+  const wPulse = pulseOsc(freq, pw);
+  const wTri = triOsc(freq);
+  const wSin = sineOsc(freq);
+  const osc = select(wf < 0.5, wSaw, select(wf < 1.5, wPulse, select(wf < 2.5, wTri, wSin)));
+  const sub = subOsc(freq, 0.5);
+  const mixed = (osc + sub * subLvl) / (1 + subLvl);
+
+  const env = adsr(voice.gate, atk, dec, sus, rel, voice.trigger);
+  const vel = clamp(safeNum(voice.velocity, 0), 0, 1);
+  const cutHz = baseCutoff * octavesToRatio(env * envAmt + (opts?.cutoffOctaves ?? 0));
+  const filt = svfLowpass<1>(cutHz, res)(bus(mixed)).value();
+  const out = filt * env * (0.2 + 0.8 * vel) * 0.7;
+  return bus(out, out);
+}
+
+/** Two-operator phase-modulation FM voice. */
+export function fmVoice(voice: VoiceSignals, opts?: FmVoiceOpts): SignalBus<2> {
+  const ratio = clamp(safeNum(opts?.ratio ?? 2.0, 2.0), 0.125, 16);
+  const index = clamp(safeNum(opts?.index ?? 3.0, 3.0), 0, 16);
+  const atk = opts?.attackMs ?? 5;
+  const dec = opts?.decayMs ?? 240;
+  const sus = opts?.sustain ?? 0.5;
+  const rel = opts?.releaseMs ?? 300;
+  const modDec = opts?.modDecayMs ?? 220;
+  const freq = voicePitchHz(voice, opts?.bendRange ?? 2, opts?.pitchOctaves ?? 0);
+
+  const ampEnv = adsr(voice.gate, atk, dec, sus, rel, voice.trigger);
+  const modEnv = adsr(voice.gate, atk, modDec, sus * 0.4, rel, voice.trigger);
+  const vel = clamp(safeNum(voice.velocity, 0), 0, 1);
+
+  const modulator = sineOsc(freq * ratio) * index * modEnv * (0.3 + 0.7 * vel);
+  const carrier = sineOsc(freq, modulator);
+  const out = carrier * ampEnv * (0.2 + 0.8 * vel) * 0.7;
+  return bus(out, out);
+}
+
+/**
+ * Karplus-Strong physical-modeling plucked string voice.
+ *
+ * Tuned across MIDI 21-108 (27.5 Hz - 4186 Hz) and 44.1 kHz - 192 kHz using fractional linear
+ * delay interpolation (`maxSamples = 16384`, explicitly compensating for 1.0-sample feedback
+ * delay + 0.5-sample 2-tap averaging filter group delay) and a 2 ms velocity-scaled noise burst.
+ */
+export function pluckVoice(voice: VoiceSignals, opts?: PluckVoiceOpts): SignalBus<2> {
+  const sr = clamp(safeNum(host.sampleRate, 48000), 8000, 384000);
+  const decay = clamp(safeNum(opts?.decay ?? 0.75, 0.75), 0, 1);
+  const bright = clamp(safeNum(opts?.brightness ?? 0.7, 0.7), 0, 1);
+  const freq = voicePitchHz(voice, opts?.bendRange ?? 2, opts?.pitchOctaves ?? 0);
+  const trig = select(safeNum(voice.trigger, 0) > 0.5, 1, 0);
+  const vel = clamp(safeNum(voice.velocity, 0), 0, 1);
+
+  // Exact delay compensation: 1.0 sample from `feedback` + 0.5 sample from symmetric 2-tap average.
+  const period = clamp(sr / freq - 1.5, 1, 16382);
+  const i0 = Math.floor(period);
+  const frac = period - i0;
+
+  // 2 ms noise excitation burst on trigger; attenuates residual string energy during the burst.
+  const burstLen = Math.max(1, Math.floor(0.002 * sr));
+  const burstRem = feedback((prev: Signal): Signal =>
+    select(trig > 0.5, burstLen, Math.max(0, prev - 1)),
+  );
+  const inBurst = burstRem > 0.5;
+  const rawNoise = noiseOsc(12345);
+  // Brightness shapes the excitation burst spectrum without disturbing loop phase delay.
+  const smoothNoise = feedback((prev: Signal): Signal => {
+    const c = 0.85 * (1 - bright);
+    return prev * c + rawNoise * (1 - c);
+  });
+  const excite = select(inBurst, smoothNoise * (0.25 + 0.75 * vel) * 0.85, 0);
+
+  // Frequency-compensated loop feedback gain so decay time feels consistent across pitch.
+  const fbGain = clamp(0.92 + decay * 0.077, 0.5, 0.997);
+  const loopState = feedback<2>((prev: SignalBus<2>): SignalBus<2> => {
+    const yPrev = prev[0];
+    const tapPrev = prev[1];
+    const d0 = delay(yPrev, i0, 16384);
+    const d1 = delay(yPrev, i0 + 1, 16384);
+    const delayed = lerp(d0, d1, frac);
+    const avg = 0.5 * (delayed + tapPrev);
+    const fbAtten = select(inBurst, 0.1, fbGain);
+    const nextY = tanhClip(excite + avg * fbAtten);
+    return bus(nextY, delayed);
+  });
+
+  const out = loopState[0] * 0.8;
+  return bus(out, out);
+}
+
+/** Synthesized analog kick drum voice driven by `trigger` and `velocity`. */
+export function kickVoice(
+  trigger: Signal,
+  velocity: Signal = 1,
+  basePitchHz: Signal = 52,
+  decayMs: Signal = 260,
+): SignalBus<2> {
+  const trig = select(safeNum(trigger, 0) > 0.5, 1, 0);
+  const vel = clamp(safeNum(velocity, 1), 0, 1);
+  const pitch = clamp(safeNum(basePitchHz, 52), 25, 140);
+  const pEnv = decayEnv(trig, 35);
+  const aEnv = decayEnv(trig, clamp(safeNum(decayMs, 260), 20, 2000));
+  const clickEnv = decayEnv(trig, 6);
+  const freq = pitch + pEnv * pitch * 3.5;
+  const body = sineOsc(freq, 0, trig);
+  const click = noiseOsc(54321) * clickEnv * 0.25;
+  const out = tanhClip((body + click) * 1.3) * aEnv * (0.3 + 0.7 * vel) * 0.85;
+  return bus(out, out);
+}
+
+/** Complete monophonic subtractive synthesizer (`() => SignalBus<2>`). */
+export function monoSynth(opts?: SubtractiveVoiceOpts): SignalBus<2> {
+  return subtractiveVoice(monoVoice(), opts);
+}
+
+/** Complete polyphonic subtractive synthesizer (`1..=16` voices). */
+export function polySynth(voices: number = 4, opts?: SubtractiveVoiceOpts): SignalBus<2> {
+  return poly(voices, (v: VoiceSignals): SignalBus<2> => subtractiveVoice(v, opts));
+}
+
+/** Complete polyphonic 2-operator FM synthesizer (`1..=16` voices). */
+export function fmSynth(voices: number = 4, opts?: FmVoiceOpts): SignalBus<2> {
+  return poly(voices, (v: VoiceSignals): SignalBus<2> => fmVoice(v, opts));
+}
+
+/** Complete polyphonic Karplus-Strong plucked string synthesizer (`1..=16` voices). */
+export function pluckSynth(voices: number = 4, opts?: PluckVoiceOpts): SignalBus<2> {
+  return poly(voices, (v: VoiceSignals): SignalBus<2> => pluckVoice(v, opts));
+}
+
+/**
+ * Complete GM-mapped functional drum synth:
+ * - Note 36 (C1) or notes `< 38`: Kick
+ * - Note 38 / 40 (D1 / E1) or notes `38..42`: Snare
+ * - Note 42 / 44 / 46 (F#1 / G#1 / A#1) or notes `>= 42`: Hi-hat
+ */
+export function drumSynth(opts?: DrumSynthOpts): SignalBus<2> {
+  const note = midiNote();
+  const trig = midiTrigger();
+  const vel = clamp(safeNum(midiVelocity(), 0), 0, 1);
+
+  const isKick = select(trig > 0.5 && note < 37.5, 1, 0);
+  const isSnare = select(trig > 0.5 && note >= 37.5 && note < 41.5, 1, 0);
+  const isHat = select(trig > 0.5 && note >= 41.5, 1, 0);
+
+  const kick = kickVoice(isKick, vel, opts?.kickPitch ?? 52, opts?.kickDecayMs ?? 260);
+
+  const snTone = clamp(safeNum(opts?.snareTone ?? 190, 190), 80, 500);
+  const snEnv = decayEnv(isSnare, clamp(safeNum(opts?.snareDecayMs ?? 170, 170), 20, 1500));
+  const snBody = sineOsc(snTone, 0, isSnare) * decayEnv(isSnare, 75) * 0.5;
+  const snNoise = svfLowpass<1>(6500, 0.15)(bus(noiseOsc(22222))).value() * snEnv * 0.7;
+  const snare = (snBody + snNoise) * (0.3 + 0.7 * vel);
+
+  const hatEnv = decayEnv(isHat, clamp(safeNum(opts?.hatDecayMs ?? 65, 65), 10, 1200));
+  const hatRaw = noiseOsc(33333) - z1(noiseOsc(33333));
+  const hat = hatRaw * hatEnv * (0.25 + 0.75 * vel) * 0.5;
+
+  const drv = clamp(safeNum(opts?.drive ?? 1.1, 1.1), 0.5, 8);
+  const l = tanhClip((kick[0] + snare + hat * 0.9) * drv);
+  const r = tanhClip((kick[1] + snare + hat * 1.1) * drv);
+  return bus(l, r);
+}

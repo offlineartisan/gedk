@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "specVersion": "0.1.0",
+  "suites": {
+    "diagnostics": "diagnostics.json",
+    "descriptors": "descriptors.json",
+    "behavioral": "behavioral.json"
+  }
+}
