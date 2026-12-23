@@ -73,6 +73,12 @@ pub(super) fn append_rails_context_rows(
                 .to_owned(),
         ));
     }
+    if rails.activity_feedback {
+        rows.push((
+            "Activity feedback roles".to_owned(),
+            crate::workbench::template::ACTIVITY_RAIL.to_owned(),
+        ));
+    }
     if rails.offline_only {
         rows.push((
             "Crate rail (hard)".to_owned(),
@@ -989,6 +995,26 @@ mod tests {
         paths.dedup();
         assert_eq!(paths.len(), 3);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn activity_roles_follow_the_same_rail_for_build_fix_and_workspace() {
+        let fixture = Fixture::new();
+        let contract = crate::workbench::template::ACTIVITY_RAIL;
+        let legacy: RailsConfig = serde_json::from_str(r#"{"api_cheat_sheet":false}"#).unwrap();
+        assert!(legacy.activity_feedback);
+        for enabled in [true, false] {
+            let rails = RailsConfig { activity_feedback: enabled, ..legacy };
+            let build = new_app_target_with_rails(Path::new("/code"), (0., 0.), &rails);
+            let fix = preview_target_with_rails(
+                &fixture.view(), (0., 0.), Bounds::from_xywh(0., 0., 800., 600.), &rails,
+            );
+            for target in [build, fix] {
+                assert_eq!(target.app_context.iter().any(|(_, v)| v == contract), enabled);
+            }
+            assert_eq!(rails.agents_md_block().contains(contract), enabled);
+            assert_eq!(rails.summary().contains("activity-feedback"), enabled);
+        }
     }
 
     #[test]

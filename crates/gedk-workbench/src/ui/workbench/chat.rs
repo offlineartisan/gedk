@@ -435,7 +435,7 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
     let step = chat.step_kind();
     let mut can_stop = false;
     let mut thread_failed = false;
-    let (draft, thread_status, thread_active, discovering, details_open, messages) =
+    let (draft, thread_status, thread_active, thread_busy, discovering, details_open, messages) =
         match &chat.step {
             Step::Thread(controller) => {
                 let c = controller.read(cx);
@@ -494,6 +494,7 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
                         status.badge_label().to_owned()
                     },
                     active,
+                    status.is_active(),
                     disc,
                     c.is_open(),
                     Rc::new(msgs),
@@ -502,6 +503,7 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
             _ => (
                 chat.draft.read(cx).text().to_owned(),
                 String::new(),
+                false,
                 false,
                 false,
                 false,
@@ -531,6 +533,7 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
         draft_epoch: chat.draft_epoch,
         thread_status,
         thread_active,
+        thread_busy,
         can_stop,
         thread_failed,
         discovering,

@@ -1295,6 +1295,7 @@ mod tests {
             draft_epoch: 1,
             thread_status: String::new(),
             thread_active: false,
+            thread_busy: false,
             can_stop: false,
             thread_failed: false,
             discovering: false,

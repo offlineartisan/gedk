@@ -664,18 +664,19 @@ pub fn render(
                 let emit_send = emit.clone();
                 bottom = bottom.child(
                     row()
-                        .child(
-                            css::line(
+                        // The pending canvas already shows the initial build's sweep.
+                        .when(model.thread_busy && !model.discovering, |d| {
+                            d.child(ActivityPattern::Dots.decoration(px(16.), p.accent))
+                        })
+                        .child(div().flex_1().min_w(px(0.)).child(
+                            css::ellipsized(
                                 CAPTION,
-                                if model.thread_failed {
-                                    p.error
-                                } else {
-                                    p.accent
-                                },
+                                if model.thread_failed { p.error } else { p.accent },
                                 model.thread_status.clone(),
                             )
+                            .a11y_busy(model.thread_busy)
                             .a11y_live(true),
-                        )
+                        ))
                         .when(model.can_stop, |d| {
                             d.child(action(
                                 "chat-stop",

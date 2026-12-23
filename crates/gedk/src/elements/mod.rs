@@ -1,6 +1,7 @@
 //! Built-in elements (`div`, `canvas`, `TextElement`, `img`, `icon`, `svg`, `anchored`,
 //! `deferred`, `uniform_list`).
 
+pub mod activity;
 pub mod canvas;
 mod caret_nav;
 pub mod controls;
@@ -16,6 +17,7 @@ pub mod text_area;
 pub mod text_input;
 pub mod tooltip;
 
+pub use activity::{ActivityIndicator, ActivityPattern, Shimmer, activity_indicator, skeleton};
 pub use canvas::{Canvas, CanvasWithPrepaint, canvas, canvas_with_prepaint};
 pub use controls::{
     Button, ButtonVariant, Checkbox, ProgressIndicator, Radio, RadioGroup, Slider, Switch, Tabs,

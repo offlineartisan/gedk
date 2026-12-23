@@ -40,3 +40,7 @@ After **Build app**, the canvas centers the pending frame. It shows when the bri
 If the brief fails to send, Chat keeps it in the composer. Select **T3 Code setup** in the pending frame to check the connection, then return to Chat and select **Send** to retry.
 
 When you reopen a saved canvas, Workbench fits the apps into view. Select a frame to run it. Named views are still available under **Canvas**.
+
+## Loading and agent feedback
+
+See [Activity feedback in GEDK](activity.md) for state choices, the Workbench guardrail and the offscreen pattern lab.

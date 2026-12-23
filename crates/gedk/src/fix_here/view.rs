@@ -7,8 +7,8 @@ use crate::color::Rgba;
 use crate::dispatch::DropFilesEvent;
 use crate::element::{AnyElement, IntoElement};
 use crate::elements::{
-    AnchorCorner, ButtonVariant, Div, SelectOption, TextElement, anchored, button, checkbox,
-    deferred, dialog, div, img, radio, radio_group, select, tabs, text_area, text_input,
+    ActivityPattern, AnchorCorner, ButtonVariant, Div, SelectOption, TextElement, anchored, button,
+    checkbox, deferred, dialog, div, img, radio, radio_group, select, tabs, text_area, text_input,
 };
 use crate::entity::Entity;
 use crate::geometry::{point, px};
@@ -739,9 +739,13 @@ impl FixHereController {
             .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(text_tone(theme, status_color, theme.surface))
+            .when(c.status.is_active(), |badge| {
+                badge.child(ActivityPattern::Rays.decoration(px(14.), status_color))
+            })
             .child(
                 div()
                     .id("fix-here-status")
+                    .a11y_busy(c.status.is_active())
                     .a11y_live(true)
                     .child(c.status.badge_label().to_string()),
             );

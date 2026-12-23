@@ -1649,11 +1649,15 @@ impl Workbench {
         if let Some(frame) = published_frame {
             if let Some(key) = self.opened.clone() {
                 let first_save = self.frame_saved_once.insert(key.clone());
-                if first_save || !self.overview_thumbs.contains_key(&key) {
+                let size_changed = self.high_res_frames.get(&key).is_some_and(|(_, prev)| {
+                    (prev.width, prev.height) != (frame.width, frame.height)
+                });
+                let save_now = first_save || (size_changed && !self.preview.gesture.is_layout());
+                if save_now || !self.overview_thumbs.contains_key(&key) {
                     self.update_overview_thumb(key.clone(), &frame);
                 }
                 self.insert_high_res(key.clone(), Arc::clone(&frame));
-                if first_save {
+                if save_now {
                     agent::spawn_cache_frame(self.cfg.cache_dir.clone(), key, frame);
                 }
             }

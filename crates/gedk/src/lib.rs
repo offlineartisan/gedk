@@ -119,6 +119,7 @@ pub use element::{
     RenderOnce,
 };
 pub use elements::{
+    ActivityIndicator, ActivityPattern, Shimmer, activity_indicator, skeleton,
     AnchorCorner, Anchored, Button, ButtonVariant, Canvas, CanvasWithPrepaint, Checkbox,
     ContextMenuElement, ContextMenuExt, Deferred, Dialog, Div, IconElement, ImageElement,
     ImageSource, Menu, MenuButton, MenuItem, MenuItemKind, ProgressIndicator, Radio, RadioGroup,
@@ -216,6 +217,7 @@ pub use window::{ImeState, TextStyle, Window};
 /// Convenient prelude importing the core types, builders, and traits.
 pub mod prelude {
     pub use crate::{
+        ActivityIndicator, ActivityPattern, Shimmer, activity_indicator, skeleton,
         Action, AnchorCorner, Anchored, Animation, AnimationExt, App, AppContext, AssetSource,
         AsyncApp, Background, BackgroundExecutor, BorderStyle, Bounds, BoxShadow, Button,
         ButtonVariant, Canvas, CanvasWithPrepaint, Checkbox, ClickEvent, ColorSpace, Component,

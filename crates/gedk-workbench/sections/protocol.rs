@@ -157,6 +157,9 @@ pub struct ChatModel {
     pub draft_epoch: u64,
     pub thread_status: String,
     pub thread_active: bool,
+    /// Unlike thread_active, excludes questions and approval waits.
+    #[serde(default)]
+    pub thread_busy: bool,
     pub can_stop: bool,
     pub thread_failed: bool,
     pub discovering: bool,

@@ -1461,25 +1461,21 @@ pub(super) fn skeleton(p: DeskPalette, animate: bool) -> impl IntoElement {
 
 fn placeholder(p: DeskPalette, animate: bool, audio: bool) -> impl IntoElement {
     canvas(move |bounds, window, _| {
-        let pulse = if animate && !window.prefers_reduced_motion() {
-            window.request_animation_frame();
-            const LOADING_CLOCK: u64 = u64::from_be_bytes(*b"wb-load ");
-            let t = window.animation_elapsed(LOADING_CLOCK).as_secs_f32();
-            0.04 * (t * 3.5).sin()
+        let sweep = if animate {
+            Shimmer::new(window, bounds)
         } else {
-            0.
+            Shimmer::default()
         };
         let scale = (bounds.size.width.0 / 280.).min(bounds.size.height.0 / 138.);
         let left = bounds.origin.x.0 + (bounds.size.width.0 - 280. * scale) * 0.5;
         let top = bounds.origin.y.0 + (bounds.size.height.0 - 138. * scale) * 0.5;
         let mut block = |x: f32, y: f32, w: f32, h: f32, color: Rgba, opacity: f32| {
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(px(left + x * scale), px(top + y * scale)),
-                    Size::new(px(w * scale), px(h * scale)),
-                ),
-                crate::ui::adw::alpha(color, opacity + pulse),
-            ));
+            sweep.paint(
+                window,
+                Bounds::from_xywh(left + x * scale, top + y * scale, w * scale, h * scale),
+                px(0.),
+                crate::ui::adw::alpha(color, opacity),
+            );
         };
         if audio {
             block(0.,0.,280.,138.,p.ink,0.07);
@@ -1528,7 +1524,10 @@ fn loading(p: DeskPalette, width: f32, height: f32, label: &str, audio: bool) ->
                     .child(placeholder(p, true,audio)),
             )
         })
-        .child(css::text(TITLE_TY, p.ink, label.to_owned()).a11y_live(true))
+        .when(width < 200. || height < 150., |d| {
+            d.flex_row().gap(px(6.)).child(ActivityPattern::Ring.decoration(px(14.), p.accent))
+        })
+        .child(css::text(TITLE_TY, p.ink, label.to_owned()).a11y_busy(true).a11y_live(true))
 }
 
 /// Computes the title bar's status mark color and one-line state phrase for the selected app.
@@ -1539,9 +1538,10 @@ pub(super) fn selected_frame_state(wb: &Workbench, p: DeskPalette) -> (Rgba, Str
     let failed = view.build.last.as_ref().is_some_and(|b| !b.ok);
     if building {
         let elapsed = view.build.started_at.map_or(0,|t| t.elapsed().as_secs());
+        // Elapsed time belongs in the title, outside the live region.
         let body = match &view.build.unit {
-            Some(unit) => format!("{} crates ready · {unit} · {elapsed}s",view.build.completed_units),
-            None => format!("Preparing build · {elapsed}s"),
+            Some(unit) => format!("{} crates ready · {unit}", view.build.completed_units),
+            None => "Preparing build".to_owned(),
         };
         (p.accent, format!("building · {} crates · {elapsed}s",view.build.completed_units), p.accent, body)
     } else if stopped {
@@ -1578,6 +1578,38 @@ pub(super) fn selected_frame_state(wb: &Workbench, p: DeskPalette) -> (Rgba, Str
     }
 }
 
+/// Fits a `pic_w × pic_h` preview image inside a `content_w × content_h` frame rect without
+/// stretching or squashing it. When the image's aspect ratio matches the frame within integer
+/// thumbnail-rounding tolerance (plus 1% zoom-rounding slack), it fills the frame edge-to-edge;
+/// otherwise it is uniformly scaled and centered ("contain") inside the frame.
+fn fit_picture_rect(
+    content_w: f32,
+    content_h: f32,
+    pic_w: u32,
+    pic_h: u32,
+) -> (f32, f32, f32, f32) {
+    if pic_w == 0 || pic_h == 0 || content_w <= 0.0 || content_h <= 0.0 {
+        return (0.0, 0.0, content_w.max(0.0), content_h.max(0.0));
+    }
+    let iw = pic_w as f32;
+    let ih = pic_h as f32;
+    let content_ar = content_w / content_h;
+    let min_ar = ((iw - 0.5).max(0.5) / (ih + 0.5)) * 0.99;
+    let max_ar = ((iw + 0.5) / (ih - 0.5).max(0.5)) * 1.01;
+    if content_ar >= min_ar && content_ar <= max_ar {
+        return (0.0, 0.0, content_w, content_h);
+    }
+    let scale = (content_w / iw).min(content_h / ih);
+    let fit_w = iw * scale;
+    let fit_h = ih * scale;
+    (
+        (content_w - fit_w) * 0.5,
+        (content_h - fit_h) * 0.5,
+        fit_w,
+        fit_h,
+    )
+}
+
 fn render_frame(
     wb: &Workbench,
     frame: &FrameRecord,
@@ -1606,32 +1638,37 @@ fn render_frame(
         )
     };
 
-    let (picture, opacity) = if is_selected {
+    let (picture, pic_dims, opacity) = if is_selected {
         if let Some(src) = surface::image_source().filter(|_| wb.has_live_core()) {
-            (Some(src), if stopped { 0.4 } else { 1.0 })
+            let dims = surface::current().map(|f| (f.width, f.height));
+            (Some(src), dims, if stopped { 0.4 } else { 1.0 })
         } else if let Some(held) = held_pic {
+            let dims = (held.width, held.height);
             (
                 Some(ImageSource::Rgba {
                     width: held.width,
                     height: held.height,
                     pixels: std::sync::Arc::clone(&held.pixels),
                 }),
+                Some(dims),
                 0.4,
             )
         } else {
-            (None, 1.0)
+            (None, None, 1.0)
         }
     } else if let Some(held) = held_pic {
+        let dims = (held.width, held.height);
         (
             Some(ImageSource::Rgba {
                 width: held.width,
                 height: held.height,
                 pixels: std::sync::Arc::clone(&held.pixels),
             }),
+            Some(dims),
             0.85,
         )
     } else {
-        (None, 0.85)
+        (None, None, 0.85)
     };
 
     let title_bar = if compact_title {
@@ -1725,16 +1762,36 @@ fn render_frame(
             })
     };
 
+    let fit_rect =
+        pic_dims.map(|(pw, ph)| fit_picture_rect(rects.content.w, rects.content.h, pw, ph));
+    let letterboxed = fit_rect.is_some_and(|(x, y, _, _)| x > 0.0 || y > 0.0);
+
     let mut content = div()
         .relative()
         .w(px(rects.content.w))
         .h(px(rects.content.h))
-        .when(!is_selected || picture.is_none(), |d| d.bg(p.rail))
-        .when(is_selected && opacity < 1., |d| d.bg(rgb(0x101216)))
+        .when(!is_selected || picture.is_none() || letterboxed, |d| {
+            d.bg(p.rail)
+        })
+        .when(is_selected && (opacity < 1. || letterboxed), |d| {
+            d.bg(rgb(0x101216))
+        })
         .overflow_hidden();
 
     if let Some(src) = picture {
-        content = content.child(img(src).w_full().h_full().opacity(opacity));
+        let image =
+            if let Some((x, y, w, h)) = fit_rect.filter(|(x, y, _, _)| *x > 0.0 || *y > 0.0) {
+                img(src)
+                    .absolute()
+                    .left(px(x))
+                    .top(px(y))
+                    .w(px(w))
+                    .h(px(h))
+                    .opacity(opacity)
+            } else {
+                img(src).w_full().h_full().opacity(opacity)
+            };
+        content = content.child(image);
     } else if rects.content.w >= 120.0 {
         let starting = is_selected
             && !view.session.paused
@@ -3082,5 +3139,36 @@ mod tests {
             })
             .sum();
         assert_eq!(sent, 1);
+    }
+
+    #[test]
+    fn fit_picture_rect_preserves_aspect_ratio_without_squashing() {
+        // Matching aspect ratio (including integer-rounded 160px overview thumbnails) fills cleanly.
+        assert_eq!(fit_picture_rect(800.0, 169.0, 800, 169), (0.0, 0.0, 800.0, 169.0));
+        assert_eq!(fit_picture_rect(800.0, 169.0, 160, 34), (0.0, 0.0, 800.0, 169.0));
+        assert_eq!(fit_picture_rect(800.0, 450.0, 160, 90), (0.0, 0.0, 800.0, 450.0));
+        assert_eq!(fit_picture_rect(800.0, 600.0, 160, 120), (0.0, 0.0, 800.0, 600.0));
+
+        // Stale 4:3 (800x600 or 160x120) preview inside an 800x169 Live frame is pillarboxed,
+        // not vertically squashed by 3.55x.
+        let (x, y, w, h) = fit_picture_rect(800.0, 169.0, 800, 600);
+        assert!((h - 169.0).abs() < 1e-3);
+        assert!((w / h - 4.0 / 3.0).abs() < 1e-3);
+        assert!((x - (800.0 - w) * 0.5).abs() < 1e-3);
+        assert!(y.abs() < 1e-3);
+
+        // Stale 4:3 preview inside an 800x450 App frame is also pillarboxed.
+        let (x, y, w, h) = fit_picture_rect(800.0, 450.0, 800, 600);
+        assert!((h - 450.0).abs() < 1e-3);
+        assert!((w - 600.0).abs() < 1e-3);
+        assert!((x - 100.0).abs() < 1e-3);
+        assert!(y.abs() < 1e-3);
+
+        // Wide Live preview inside a taller 800x600 frame is letterboxed vertically.
+        let (x, y, w, h) = fit_picture_rect(800.0, 600.0, 800, 169);
+        assert!((w - 800.0).abs() < 1e-3);
+        assert!((h - 169.0).abs() < 1e-3);
+        assert!(x.abs() < 1e-3);
+        assert!((y - (600.0 - 169.0) * 0.5).abs() < 1e-3);
     }
 }

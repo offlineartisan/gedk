@@ -805,6 +805,9 @@ pub struct RailsConfig {
     /// Enforce minimal text and forbid big title/brand labels in corners or headers.
     #[serde(default = "default_true")]
     pub minimal_text_style: bool,
+    /// Guide task feedback, motion, accessibility and offscreen review.
+    #[serde(default = "default_true")]
+    pub activity_feedback: bool,
     /// Crate shape for new apps.
     #[serde(default)]
     pub target_shape: TargetShape,
@@ -820,6 +823,7 @@ impl Default for RailsConfig {
             pin_local_gedk: true,
             beam_node_bus: true,
             minimal_text_style: true,
+            activity_feedback: true,
             target_shape: TargetShape::Sandbox,
         }
     }
@@ -827,9 +831,9 @@ impl Default for RailsConfig {
 
 impl RailsConfig {
     /// Total number of boolean rails exposed in the Workbench menus.
-    pub const TOTAL: usize = 7;
+    pub const TOTAL: usize = 8;
 
-    /// Count of enabled boolean rails (out of 7).
+    /// Count of enabled boolean rails.
     pub fn enabled_count(&self) -> usize {
         [
             self.strict_gedk,
@@ -839,6 +843,7 @@ impl RailsConfig {
             self.pin_local_gedk,
             self.beam_node_bus,
             self.minimal_text_style,
+            self.activity_feedback,
         ]
         .into_iter()
         .filter(|&b| b)
@@ -869,6 +874,9 @@ impl RailsConfig {
         if self.minimal_text_style {
             active.push("minimal-text");
         }
+        if self.activity_feedback {
+            active.push("activity-feedback");
+        }
         let flags = if active.is_empty() {
             "none".to_owned()
         } else {
@@ -886,6 +894,11 @@ impl RailsConfig {
         }
         if self.minimal_text_style {
             out.push_str("- **Minimal text & no corner labels rail:** Keep panel text minimal: short legends (8.5 px, uppercase or one mono; 8 px at Live height) and no titles, taglines or prose (the host title bar names the plugin). Work at plugin scale, as Vital, Surge XT and Live devices do: an editor as wide as its row of sections (about 440×220 to 610×300) with a preset bar along the top, never a large panel with big controls floating in it. Draw a software instrument by default: solid panels, arc knobs, flat buttons with a hairline edge that fill with the one accent when engaged, red only for stop and clipping, and no wood, screws, gloss or glow. Draw hardware only when the brief names a piece of hardware, and then with restraint: one top-left light, a few materials, shallow caps and little gloss. Run the signal left to right in sections (a flat panel with its title inside, or a ruled title; never cards inside cards); sections sit 6 px apart (4 px in Live), inside a 10 px edge (6 px in Live). Size by importance with three knob sizes at most: hero 36 px, main 28 px, trim 22 px (Live 32/26/21); buttons 28×18 px (Live 24×16), pads 40×26 px (Live 34×22), faders with a hairline slot, a value fill and a thin cap. Controls keep their size and never spread out to fill space: an editor puts the display across the top and its sections in one row under it, and a Live device stacks controls two or three deep to fill 169 px. Print each name once, on the panel or inside the button, without icons; under a knob print its name and then its value in small tabular mono, as a Live device does. Show every switched state: a filled button, or a lamp on hardware; glow belongs to lamps and emissive displays only. Never use a uniform grid of identical keys unless they are grouped by function with spacing and colour, and never put −/+ buttons beside a knob or fader. Draw dragging, active, clipping, disabled and keyboard-focus states.\n");
+        }
+        if self.activity_feedback {
+            out.push_str("\n### Activity feedback roles\n\n");
+            out.push_str(super::template::ACTIVITY_RAIL);
+            out.push_str("\n\n");
         }
         if self.offline_only {
             out.push_str("- **Offline-only Cargo rail:** Builds execute with `--offline`. Use only `gedk` and Rust `std` (do not add external crates.io packages).\n");
