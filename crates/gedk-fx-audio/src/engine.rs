@@ -810,14 +810,35 @@ fn measure_stereo(left: &[f32], right: &[f32]) -> ([f32; 2], [f32; 2]) {
     for i in 0..n {
         let l = left[i];
         let r = right[i];
-        pl = pl.max(l.abs());
-        pr = pr.max(r.abs());
-        sl += f64::from(l) * f64::from(l);
-        sr += f64::from(r) * f64::from(r);
+        if l.is_finite() {
+            pl = pl.max(l.abs());
+            let ld = f64::from(l);
+            sl += ld * ld;
+        }
+        if r.is_finite() {
+            pr = pr.max(r.abs());
+            let rd = f64::from(r);
+            sr += rd * rd;
+        }
     }
     let inv = 1.0 / (n as f64);
     (
         [pl, pr],
         [(sl * inv).sqrt() as f32, (sr * inv).sqrt() as f32],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measure_stereo_ignores_non_finite_samples() {
+        let l = [1.0_f32, f32::NAN, f32::INFINITY, -1.0_f32];
+        let r = [0.0_f32, 0.5_f32, f32::NEG_INFINITY, -0.5_f32];
+        let (peak, rms) = measure_stereo(&l, &r);
+        assert_eq!(peak, [1.0, 0.5]);
+        assert!(rms[0].is_finite() && (rms[0] - (2.0_f32 / 4.0).sqrt()).abs() < 1e-6);
+        assert!(rms[1].is_finite() && (rms[1] - (0.5_f32 / 4.0).sqrt()).abs() < 1e-6);
+    }
 }

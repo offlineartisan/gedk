@@ -844,8 +844,10 @@ static void GLUE_CALL_CODE(INT_PTR bp, INT_PTR cp, INT_PTR rt)
       case EEL_BC_INVSQRT:
         {
           float y = (float)fp_top;
-          int i  = 0x5f3759df - ( (* (int *) &y) >> 1 );
-          y  = *(float *) &i;
+          int i;
+          memcpy(&i, &y, sizeof(i));
+          i = 0x5f3759df - (i >> 1);
+          memcpy(&y, &i, sizeof(y));
           fp_top  = y * ( 1.5F - ( (fp_top * 0.5) * y * y ) );
         }
       break;

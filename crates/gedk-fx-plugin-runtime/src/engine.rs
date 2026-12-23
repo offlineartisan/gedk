@@ -604,7 +604,20 @@ struct ActiveRamp {
     target: f64,
     elapsed: u32,
     total: u32,
-    curve: RampCurve,
+    /// Current recursive state value (linear/pos-exp) or decaying `exp(-K * t)` term.
+    state: f64,
+    /// Per-sample additive delta (linear), multiplicative factor (pos-exp), or `exp(-K/total)`.
+    step_coeff: f64,
+    /// Precomputed `(target - start) / (1 - exp(-K))` for zero/negative exponential ramps.
+    scale: f64,
+    mode: ActiveRampMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveRampMode {
+    Linear,
+    ExpPos,
+    ExpShaped,
 }
 
 impl Default for ActiveRamp {
@@ -615,31 +628,79 @@ impl Default for ActiveRamp {
             target: 0.0,
             elapsed: 0,
             total: 0,
-            curve: RampCurve::Linear,
+            state: 0.0,
+            step_coeff: 0.0,
+            scale: 0.0,
+            mode: ActiveRampMode::Linear,
         }
     }
 }
 
 impl ActiveRamp {
+    fn new(start: f64, target: f64, total: u32, curve: RampCurve) -> Self {
+        let total_f = f64::from(total.max(1));
+        match curve {
+            RampCurve::Linear => Self {
+                active: true,
+                start,
+                target,
+                elapsed: 0,
+                total,
+                state: start,
+                step_coeff: (target - start) / total_f,
+                scale: 0.0,
+                mode: ActiveRampMode::Linear,
+            },
+            RampCurve::Exponential if start > 0.0 && target > 0.0 => Self {
+                active: true,
+                start,
+                target,
+                elapsed: 0,
+                total,
+                state: start,
+                step_coeff: (target / start).powf(1.0 / total_f),
+                scale: 0.0,
+                mode: ActiveRampMode::ExpPos,
+            },
+            RampCurve::Exponential => {
+                // Smooth normalized exponential curve safe for zero and negative ranges:
+                // start + (target - start) * (1 - exp(-K * t)) / (1 - exp(-K)).
+                const K: f64 = 5.0;
+                let denom = 1.0 - (-K).exp();
+                Self {
+                    active: true,
+                    start,
+                    target,
+                    elapsed: 0,
+                    total,
+                    state: 1.0,
+                    step_coeff: (-K / total_f).exp(),
+                    scale: (target - start) / denom,
+                    mode: ActiveRampMode::ExpShaped,
+                }
+            }
+        }
+    }
+
+    #[inline]
     fn step(&mut self) -> f64 {
         self.elapsed = self.elapsed.saturating_add(1);
         if self.elapsed >= self.total || self.total == 0 {
             self.active = false;
             return self.target;
         }
-        let t = f64::from(self.elapsed) / f64::from(self.total);
-        match self.curve {
-            RampCurve::Linear => self.start + (self.target - self.start) * t,
-            RampCurve::Exponential => {
-                if self.start > 0.0 && self.target > 0.0 {
-                    self.start * (self.target / self.start).powf(t)
-                } else {
-                    // Smooth normalized exponential curve safe for zero and negative ranges.
-                    const K: f64 = 5.0;
-                    let denom = 1.0 - (-K).exp();
-                    let shaped = (1.0 - (-K * t).exp()) / denom;
-                    self.start + (self.target - self.start) * shaped
-                }
+        match self.mode {
+            ActiveRampMode::Linear => {
+                self.state += self.step_coeff;
+                self.state
+            }
+            ActiveRampMode::ExpPos => {
+                self.state *= self.step_coeff;
+                self.state
+            }
+            ActiveRampMode::ExpShaped => {
+                self.state *= self.step_coeff;
+                self.start + self.scale * (1.0 - self.state)
             }
         }
     }
@@ -1647,14 +1708,7 @@ impl<S: EffectSpec> Engine<S> {
         if change.ramp_samples == 0 {
             self.apply_param_internal(idx, change.value, true);
         } else if let Some(ramp) = self.ramps.get_mut(idx) {
-            *ramp = ActiveRamp {
-                active: true,
-                start: current,
-                target: change.value,
-                elapsed: 0,
-                total: change.ramp_samples,
-                curve: change.curve,
-            };
+            *ramp = ActiveRamp::new(current, change.value, change.ramp_samples, change.curve);
         }
     }
 
@@ -2902,5 +2956,40 @@ mod tests {
         // bytes (1+2+3+4=10) + audio (0.25+0.5+0.75=1.5) + gmem (250) = 261.5
         assert_eq!(out0[0], 261.5);
         assert_eq!(out1[0], 261.5);
+    }
+
+    #[test]
+    fn active_ramp_recursive_matches_closed_form() {
+        let n = 256u32;
+
+        let mut lin = ActiveRamp::new(-2.0, 6.0, n, RampCurve::Linear);
+        for i in 1..n {
+            let expected = -2.0 + 8.0 * (f64::from(i) / f64::from(n));
+            assert!((lin.step() - expected).abs() < 1e-12);
+            assert!(lin.active);
+        }
+        assert_eq!(lin.step(), 6.0);
+        assert!(!lin.active);
+
+        let mut exp_pos = ActiveRamp::new(0.25, 4.0, n, RampCurve::Exponential);
+        for i in 1..n {
+            let expected = 0.25 * (4.0_f64 / 0.25).powf(f64::from(i) / f64::from(n));
+            assert!((exp_pos.step() - expected).abs() < 1e-11);
+            assert!(exp_pos.active);
+        }
+        assert_eq!(exp_pos.step(), 4.0);
+        assert!(!exp_pos.active);
+
+        let mut exp_zero = ActiveRamp::new(-1.0, 3.0, n, RampCurve::Exponential);
+        const K: f64 = 5.0;
+        let denom = 1.0 - (-K).exp();
+        for i in 1..n {
+            let t = f64::from(i) / f64::from(n);
+            let expected = -1.0 + 4.0 * ((1.0 - (-K * t).exp()) / denom);
+            assert!((exp_zero.step() - expected).abs() < 1e-12);
+            assert!(exp_zero.active);
+        }
+        assert_eq!(exp_zero.step(), 3.0);
+        assert!(!exp_zero.active);
     }
 }

@@ -456,6 +456,49 @@ fn eval_mul_exact(ia: FixInterval, ib: FixInterval) -> FixInterval {
     }
 }
 
+#[inline]
+fn exact_div_endpoint(a: f64, b: f64, q: f64) -> bool {
+    exact_mul_endpoint(q, b, a)
+}
+
+fn eval_div_exact(ia: FixInterval, ib: FixInterval) -> FixInterval {
+    if ia.is_bottom || ib.is_bottom {
+        return FixInterval::bottom();
+    }
+    let raw = ia.raw_param_dependent || ib.raw_param_dependent;
+    if ia.is_finite_bounded() && ib.is_finite_bounded() {
+        if ib.min > 0.0 || ib.max < 0.0 {
+            let corners = [
+                (ia.min, ib.min),
+                (ia.min, ib.max),
+                (ia.max, ib.min),
+                (ia.max, ib.max),
+            ];
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            for (a, b) in corners {
+                let q = a / b;
+                let ex = exact_div_endpoint(a, b, q);
+                lo = lo.min(round_down_op(ex, q));
+                hi = hi.max(round_up_op(ex, q));
+            }
+            if lo.is_finite() && hi.is_finite() {
+                FixInterval::bounded(lo, hi, raw)
+            } else {
+                FixInterval::unbounded(false, raw)
+            }
+        } else {
+            // `gedk_div` returns `0.0` at `b == 0.0`, but near 0 can be arbitrarily large.
+            FixInterval::unbounded(false, raw)
+        }
+    } else {
+        FixInterval::unbounded(
+            ia.may_be_nan || ib.may_be_nan || ia.may_be_non_finite,
+            raw,
+        )
+    }
+}
+
 /// Correlated convex-combination transfer for `a + t * (b - a)` (`smooth3`),
 /// `b + (1 - t) * (a - b)` (`smooth`), or `(1 - t) * a + t * b` (`si_smooth`).
 fn eval_lerp(ia: FixInterval, ib: FixInterval, it: FixInterval) -> FixInterval {
@@ -762,28 +805,7 @@ fn eval_node(
                         eval_mul_exact(ia, ib)
                     }
                 }
-                BinaryOp::Div => {
-                    if ia.is_finite_bounded() && ib.is_finite_bounded() {
-                        if ib.min > 0.0 || ib.max < 0.0 {
-                            let q0 = ia.min / ib.min;
-                            let q1 = ia.min / ib.max;
-                            let q2 = ia.max / ib.min;
-                            let q3 = ia.max / ib.max;
-                            let lo = q0.min(q1).min(q2).min(q3);
-                            let hi = q0.max(q1).max(q2).max(q3);
-                            if lo.is_finite() && hi.is_finite() {
-                                FixInterval::bounded(lo, hi, raw)
-                            } else {
-                                FixInterval::unbounded(false, raw)
-                            }
-                        } else {
-                            // `gedk_div` returns `0.0` at `b == 0.0`, but near 0 can be arbitrarily large.
-                            FixInterval::unbounded(false, raw)
-                        }
-                    } else {
-                        FixInterval::unbounded(ia.may_be_nan || ib.may_be_nan || ia.may_be_non_finite, raw)
-                    }
-                }
+                BinaryOp::Div => eval_div_exact(ia, ib),
                 BinaryOp::Mod => {
                     if ia.is_finite_bounded() && ib.is_finite_bounded() {
                         let bmax = ib.min.abs().max(ib.max.abs());
@@ -1455,5 +1477,15 @@ mod tests {
             FixInterval::bounded(0.1, 0.1, false),
         );
         assert!(hb_mul.min < 0.1 * 0.1 && hb_mul.min >= 0.0);
+
+        // Division: 1.0 / 3.0 rounds outward; exact integer division 6.0 / 3.0 stays crisp.
+        let three = FixInterval::bounded(3.0, 3.0, false);
+        let third = eval_div_exact(one, three);
+        assert!(third.min < 1.0 / 3.0 && third.max > 1.0 / 3.0);
+        let two = eval_div_exact(FixInterval::bounded(6.0, 6.0, false), three);
+        assert_eq!((two.min, two.max), (2.0, 2.0));
+        // Division across zero remains unbounded.
+        let across_zero = eval_div_exact(one, FixInterval::bounded(-1.0, 1.0, false));
+        assert!(!across_zero.is_finite_bounded());
     }
 }

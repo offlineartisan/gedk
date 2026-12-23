@@ -181,14 +181,21 @@ impl SignalRouter {
                     .round()
                     .max(1.0) as u64;
                 let ratio = f1 / f0;
+                let step = ratio.powf(1.0 / (total as f64));
+                let mut freq = f0 * ratio.powf((self.sweep_sample as f64) / (total as f64));
+                let inv_sr_tau = TAU / self.sample_rate;
                 for i in 0..n {
-                    let frac = (self.sweep_sample as f64) / (total as f64);
-                    let freq = f0 * ratio.powf(frac);
                     let s = (self.sweep_phase.sin() as f32) * amp;
                     in_left[i] = s;
                     in_right[i] = s;
-                    self.sweep_phase = (self.sweep_phase + TAU * freq / self.sample_rate) % TAU;
-                    self.sweep_sample = (self.sweep_sample + 1) % total;
+                    self.sweep_phase = (self.sweep_phase + freq * inv_sr_tau) % TAU;
+                    self.sweep_sample += 1;
+                    if self.sweep_sample >= total {
+                        self.sweep_sample = 0;
+                        freq = f0;
+                    } else {
+                        freq *= step;
+                    }
                 }
             }
             SignalSource::WhiteNoise { gain_db } => {
@@ -348,5 +355,45 @@ impl SignalRouter {
             + w * 0.5362;
         self.pink_b[6] = w * 0.115926;
         out * 0.11
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_sweep_matches_closed_form_across_wrap() {
+        let sr = 48_000.0_f64;
+        let f0 = 200.0_f64;
+        let f1 = 2000.0_f64;
+        let dur = 0.01_f64; // 480 samples
+        let total = (dur * sr).round() as u64;
+        let mut router = SignalRouter::new(sr);
+        router.set_source(SignalSource::LogSweep {
+            start_hz: f0,
+            end_hz: f1,
+            duration_secs: dur,
+            gain_db: 0.0,
+        });
+
+        let mut l = vec![0.0_f32; 600];
+        let mut r = vec![0.0_f32; 600];
+        // Split across two uneven blocks spanning the wrap boundary.
+        router.fill_input(None, &mut l[..250], &mut r[..250], 250);
+        router.fill_input(None, &mut l[250..], &mut r[250..], 350);
+
+        let ratio = f1 / f0;
+        let mut phase = 0.0_f64;
+        let mut max_err = 0.0_f32;
+        for i in 0..600 {
+            let idx = (i as u64) % total;
+            let freq = f0 * ratio.powf((idx as f64) / (total as f64));
+            let expected = phase.sin() as f32;
+            max_err = max_err.max((l[i] - expected).abs());
+            assert_eq!(l[i], r[i]);
+            phase = (phase + TAU * freq / sr) % TAU;
+        }
+        assert!(max_err < 1e-4, "log_sweep max_err = {max_err:e}");
     }
 }
