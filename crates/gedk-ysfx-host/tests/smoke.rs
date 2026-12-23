@@ -75,3 +75,48 @@ fn gfx_showmenu_returns_the_host_reply() {
     fx.render_frame();
     assert_eq!(fx.slider(1), 0.0);
 }
+
+#[test]
+fn log_slider_midpoint_modifier_falls_back_to_linear_without_nan() {
+    #[repr(C)]
+    struct SliderCurve {
+        def: f64,
+        min: f64,
+        max: f64,
+        inc: f64,
+        shape: u8,
+        modifier: f64,
+    }
+    unsafe extern "C" {
+        fn ysfx_slider_scale_from_normalized_log(value: f64, curve: *const SliderCurve) -> f64;
+        fn ysfx_slider_scale_to_normalized_log(value: f64, curve: *const SliderCurve) -> f64;
+    }
+
+    let curve = SliderCurve {
+        def: 5.0,
+        min: 0.0,
+        max: 10.0,
+        inc: 0.01,
+        shape: 1,
+        modifier: 5.0, // exact midpoint: m == 0.5, mm1 == 1.0
+    };
+    for &t in &[0.0, 0.25, 0.5, 0.75, 1.0] {
+        let v = unsafe { ysfx_slider_scale_from_normalized_log(t, &curve) };
+        assert!(v.is_finite(), "from_normalized_log({t}) was {v}");
+        assert!((v - t * 10.0).abs() < 1e-12, "got {v}, expected {}", t * 10.0);
+
+        let rt = unsafe { ysfx_slider_scale_to_normalized_log(v, &curve) };
+        assert!(rt.is_finite(), "to_normalized_log({v}) was {rt}");
+        assert!((rt - t).abs() < 1e-12, "got {rt}, expected {t}");
+    }
+
+    // Near-midpoint should also remain finite and continuous.
+    let near = SliderCurve {
+        modifier: 5.0 + 1e-12,
+        ..curve
+    };
+    let v = unsafe { ysfx_slider_scale_from_normalized_log(0.5, &near) };
+    assert!(v.is_finite() && (v - 5.0).abs() < 1e-6, "got {v}");
+    let rt = unsafe { ysfx_slider_scale_to_normalized_log(5.0, &near) };
+    assert!(rt.is_finite() && (rt - 0.5).abs() < 1e-6, "got {rt}");
+}

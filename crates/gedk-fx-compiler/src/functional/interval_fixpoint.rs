@@ -291,6 +291,35 @@ fn next_up_safe(x: f64) -> f64 {
     if y.is_finite() { y } else { x }
 }
 
+#[inline]
+fn is_exact_int_within(x: f64, limit: f64) -> bool {
+    x.is_finite() && x.fract() == 0.0 && x.abs() <= limit
+}
+
+#[inline]
+fn exact_add_sub_endpoint(a: f64, b: f64, res: f64) -> bool {
+    const LIM: f64 = (1u64 << 52) as f64;
+    is_exact_int_within(a, LIM) && is_exact_int_within(b, LIM) && is_exact_int_within(res, LIM)
+}
+
+#[inline]
+fn exact_mul_endpoint(a: f64, b: f64, res: f64) -> bool {
+    const LIM: f64 = (1u64 << 26) as f64;
+    is_exact_int_within(a, LIM)
+        && is_exact_int_within(b, LIM)
+        && is_exact_int_within(res, (1u64 << 52) as f64)
+}
+
+#[inline]
+fn round_down_op(exact: bool, x: f64) -> f64 {
+    if exact { x } else { next_down_safe(x) }
+}
+
+#[inline]
+fn round_up_op(exact: bool, x: f64) -> f64 {
+    if exact { x } else { next_up_safe(x) }
+}
+
 /// Directed-rounding enclosure for transcendental / correlated expressions where libm or
 /// algebraic reassociation can differ by <= 1 ULP.
 #[inline]
@@ -334,21 +363,25 @@ fn eval_add_exact(ia: FixInterval, ib: FixInterval) -> FixInterval {
         let lo = ia.min + ib.min;
         let hi = ia.max + ib.max;
         if lo.is_finite() && hi.is_finite() {
-            FixInterval::bounded(lo, hi, raw)
+            let lo_e = round_down_op(exact_add_sub_endpoint(ia.min, ib.min, lo), lo);
+            let hi_e = round_up_op(exact_add_sub_endpoint(ia.max, ib.max, hi), hi);
+            FixInterval::bounded(lo_e, hi_e, raw)
         } else {
             FixInterval::unbounded(false, raw)
         }
     } else if !ia.may_be_nan && !ib.may_be_nan && ia.min.is_finite() && ib.min.is_finite() {
         let lo = ia.min + ib.min;
         if lo.is_finite() {
-            FixInterval::half_or_bounded(lo, f64::INFINITY, false, raw)
+            let lo_e = round_down_op(exact_add_sub_endpoint(ia.min, ib.min, lo), lo);
+            FixInterval::half_or_bounded(lo_e, f64::INFINITY, false, raw)
         } else {
             FixInterval::unbounded(false, raw)
         }
     } else if !ia.may_be_nan && !ib.may_be_nan && ia.max.is_finite() && ib.max.is_finite() {
         let hi = ia.max + ib.max;
         if hi.is_finite() {
-            FixInterval::half_or_bounded(f64::NEG_INFINITY, hi, false, raw)
+            let hi_e = round_up_op(exact_add_sub_endpoint(ia.max, ib.max, hi), hi);
+            FixInterval::half_or_bounded(f64::NEG_INFINITY, hi_e, false, raw)
         } else {
             FixInterval::unbounded(false, raw)
         }
@@ -366,7 +399,9 @@ fn eval_sub_exact(ia: FixInterval, ib: FixInterval) -> FixInterval {
         let lo = ia.min - ib.max;
         let hi = ia.max - ib.min;
         if lo.is_finite() && hi.is_finite() {
-            FixInterval::bounded(lo, hi, raw)
+            let lo_e = round_down_op(exact_add_sub_endpoint(ia.min, ib.max, lo), lo);
+            let hi_e = round_up_op(exact_add_sub_endpoint(ia.max, ib.min, hi), hi);
+            FixInterval::bounded(lo_e, hi_e, raw)
         } else {
             FixInterval::unbounded(false, raw)
         }
@@ -381,12 +416,20 @@ fn eval_mul_exact(ia: FixInterval, ib: FixInterval) -> FixInterval {
     }
     let raw = ia.raw_param_dependent || ib.raw_param_dependent;
     if ia.is_finite_bounded() && ib.is_finite_bounded() {
-        let p0 = ia.min * ib.min;
-        let p1 = ia.min * ib.max;
-        let p2 = ia.max * ib.min;
-        let p3 = ia.max * ib.max;
-        let lo = p0.min(p1).min(p2).min(p3);
-        let hi = p0.max(p1).max(p2).max(p3);
+        let corners = [
+            (ia.min, ib.min),
+            (ia.min, ib.max),
+            (ia.max, ib.min),
+            (ia.max, ib.max),
+        ];
+        let mut lo = f64::INFINITY;
+        let mut hi = f64::NEG_INFINITY;
+        for (a, b) in corners {
+            let p = a * b;
+            let ex = exact_mul_endpoint(a, b, p);
+            lo = lo.min(round_down_op(ex, p));
+            hi = hi.max(round_up_op(ex, p));
+        }
         if lo.is_finite() && hi.is_finite() {
             FixInterval::bounded(lo, hi, raw)
         } else {
@@ -399,12 +442,12 @@ fn eval_mul_exact(ia: FixInterval, ib: FixInterval) -> FixInterval {
             || (ia.min > 0.0 && ib.min > 0.0))
     {
         let lo = ia.min * ib.min;
-        FixInterval::half_or_bounded(
-            if lo.is_finite() { lo } else { 0.0 },
-            f64::INFINITY,
-            false,
-            raw,
-        )
+        let lo_e = if lo.is_finite() {
+            round_down_op(exact_mul_endpoint(ia.min, ib.min, lo), lo).max(0.0)
+        } else {
+            0.0
+        };
+        FixInterval::half_or_bounded(lo_e, f64::INFINITY, false, raw)
     } else {
         FixInterval::unbounded(
             ia.may_be_nan || ib.may_be_nan || ia.may_be_non_finite || ib.may_be_non_finite,
@@ -1138,12 +1181,23 @@ fn detect_affine_contraction(
                 return None;
             }
             let b_mag = ib.min.abs().max(ib.max.abs());
-            let bound = b_mag / (1.0 - rho);
+            let denom = next_down_safe(1.0 - rho);
+            if denom <= 0.0 {
+                return None;
+            }
+            let bound = b_mag / denom;
             if bound.is_finite() {
-                let clean = if (bound - bound.round()).abs() < 1e-12 {
-                    bound.round()
+                // Never snap downward past `bound`, so the candidate remains inductive
+                // under directed-rounding `eval_add_exact`/`eval_mul_exact`.
+                let clean = if bound == 0.0 {
+                    0.0
                 } else {
-                    bound * (1.0 + 1e-12)
+                    let rounded = bound.round();
+                    if bound <= rounded && (rounded - bound) < 1e-12 {
+                        rounded
+                    } else {
+                        next_up_safe(bound * (1.0 + 1e-12))
+                    }
                 };
                 return Some(FixInterval::bounded(
                     -clean,
@@ -1356,4 +1410,50 @@ pub fn infer_intervals_fixpoint(
         .into_iter()
         .map(FixInterval::to_interval)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn directed_rounding_encloses_true_real_arithmetic() {
+        // 1.0 + 1e-16 rounds back to 1.0 under round-to-nearest; directed upper bound must exceed 1.0.
+        let one = FixInterval::bounded(1.0, 1.0, false);
+        let eps = FixInterval::bounded(1e-16, 1e-16, false);
+        let sum = eval_add_exact(one, eps);
+        assert!(sum.max > 1.0, "expected sum.max > 1.0, got {}", sum.max);
+
+        // 1.0 - 1e-16 rounds back to 1.0; directed lower bound must be strictly below 1.0.
+        let diff = eval_sub_exact(one, eps);
+        assert!(diff.min < 1.0, "expected diff.min < 1.0, got {}", diff.min);
+
+        // 0.1 * 0.1 = 0.010000000000000002 in binary64, exceeding exact real 0.01.
+        let tenth = FixInterval::bounded(0.1, 0.1, false);
+        let prod = eval_mul_exact(tenth, tenth);
+        assert!(prod.min < 0.1 * 0.1, "expected prod.min < 0.1*0.1, got {}", prod.min);
+        assert!(prod.max > 0.1 * 0.1, "expected prod.max > 0.1*0.1, got {}", prod.max);
+
+        // Half-bounded addition/multiplication also round outward.
+        let pos_unbounded = FixInterval::half_or_bounded(1.0, f64::INFINITY, false, false);
+        let hb_add = eval_add_exact(pos_unbounded, FixInterval::bounded(1e-16, 1e-16, false));
+        assert!(hb_add.min < 1.0, "expected hb_add.min < 1.0, got {}", hb_add.min);
+        // Exact small integers stay crisp.
+        let int_add = eval_add_exact(
+            FixInterval::bounded(1.0, 2.0, false),
+            FixInterval::bounded(3.0, 4.0, false),
+        );
+        assert_eq!((int_add.min, int_add.max), (4.0, 6.0));
+        let hb_add_nonint = eval_add_exact(
+            FixInterval::half_or_bounded(0.1, f64::INFINITY, false, false),
+            FixInterval::bounded(0.2, 0.2, false),
+        );
+        assert!(hb_add_nonint.min < 0.1 + 0.2);
+
+        let hb_mul = eval_mul_exact(
+            FixInterval::half_or_bounded(0.1, f64::INFINITY, false, false),
+            FixInterval::bounded(0.1, 0.1, false),
+        );
+        assert!(hb_mul.min < 0.1 * 0.1 && hb_mul.min >= 0.0);
+    }
 }

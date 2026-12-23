@@ -1429,110 +1429,131 @@ fn main() {
 
 #[test]
 fn pass3_fast_math_faithful_trig_accuracy_f64_and_f32() {
-    // 1) f64 accuracy across [-1e6, 1e6] and up to ±1e9 (target: <= 2e-15; actual <= 1 ULP).
-    let mut max_sin_f64 = 0.0_f64;
-    let mut max_cos_f64 = 0.0_f64;
-    let steps_64: i64 = 100_000;
-    for k in -steps_64..=steps_64 {
-        let x = (k as f64) * (1.0e6_f64 / (steps_64 as f64));
-        max_sin_f64 = max_sin_f64.max((gedk_sin_faithful_f64(x) - x.sin()).abs());
-        max_cos_f64 = max_cos_f64.max((gedk_cos_faithful_f64(x) - x.cos()).abs());
-    }
-    for m in [
-        1_i64,
-        2,
-        7,
-        100,
-        10_000,
-        318_309,
-        318_309_886,
-        -318_309_886,
-    ] {
-        let base = (m as f64) * std::f64::consts::PI;
-        for delta in [-1e-12, -1e-7, 0.0, 1e-7, 1e-12, std::f64::consts::FRAC_PI_2] {
-            let x = base + delta;
-            max_sin_f64 = max_sin_f64.max((gedk_sin_faithful_f64(x) - x.sin()).abs());
-            max_cos_f64 = max_cos_f64.max((gedk_cos_faithful_f64(x) - x.cos()).abs());
+    fn check_mode<const HW_FMA: bool>(label: &str) {
+        // 1) f64 accuracy across [-1e6, 1e6] and up to ±1e9 (target: <= 2e-15; actual <= 1 ULP).
+        let mut max_sin_f64 = 0.0_f64;
+        let mut max_cos_f64 = 0.0_f64;
+        let steps_64: i64 = 100_000;
+        for k in -steps_64..=steps_64 {
+            let x = (k as f64) * (1.0e6_f64 / (steps_64 as f64));
+            max_sin_f64 = max_sin_f64.max((gedk_sin_faithful_f64::<HW_FMA>(x) - x.sin()).abs());
+            max_cos_f64 = max_cos_f64.max((gedk_cos_faithful_f64::<HW_FMA>(x) - x.cos()).abs());
         }
+        for m in [
+            1_i64,
+            2,
+            7,
+            100,
+            10_000,
+            318_309,
+            318_309_886,
+            -318_309_886,
+        ] {
+            let base = (m as f64) * std::f64::consts::PI;
+            for delta in [-1e-12, -1e-7, 0.0, 1e-7, 1e-12, std::f64::consts::FRAC_PI_2] {
+                let x = base + delta;
+                max_sin_f64 =
+                    max_sin_f64.max((gedk_sin_faithful_f64::<HW_FMA>(x) - x.sin()).abs());
+                max_cos_f64 =
+                    max_cos_f64.max((gedk_cos_faithful_f64::<HW_FMA>(x) - x.cos()).abs());
+            }
+        }
+        assert!(
+            max_sin_f64 <= 2e-15,
+            "gedk_sin_faithful_f64[{label}] max_err = {max_sin_f64:e} > 2e-15"
+        );
+        assert!(
+            max_cos_f64 <= 2e-15,
+            "gedk_cos_faithful_f64[{label}] max_err = {max_cos_f64:e} > 2e-15"
+        );
+
+        // f64 special values: ±0, NaN, ±Inf.
+        assert_eq!(
+            gedk_sin_faithful_f64::<HW_FMA>(0.0_f64).to_bits(),
+            0.0_f64.to_bits()
+        );
+        assert_eq!(
+            gedk_sin_faithful_f64::<HW_FMA>(-0.0_f64).to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert_eq!(gedk_cos_faithful_f64::<HW_FMA>(0.0_f64), 1.0_f64);
+        assert_eq!(gedk_cos_faithful_f64::<HW_FMA>(-0.0_f64), 1.0_f64);
+        assert!(gedk_sin_faithful_f64::<HW_FMA>(f64::NAN).is_nan());
+        assert!(gedk_cos_faithful_f64::<HW_FMA>(f64::NAN).is_nan());
+        assert!(gedk_sin_faithful_f64::<HW_FMA>(f64::INFINITY).is_nan());
+        assert!(gedk_cos_faithful_f64::<HW_FMA>(f64::INFINITY).is_nan());
+        assert!(gedk_sin_faithful_f64::<HW_FMA>(f64::NEG_INFINITY).is_nan());
+        assert!(gedk_cos_faithful_f64::<HW_FMA>(f64::NEG_INFINITY).is_nan());
+
+        // 2) f32 accuracy across [-32768, 32768] (target: <= 5e-7; actual <= 1 ULP).
+        let mut max_sin_f32 = 0.0_f32;
+        let mut max_cos_f32 = 0.0_f32;
+        let steps_32: i32 = 65_536;
+        for k in -steps_32..=steps_32 {
+            let x = (k as f32) * (32_768.0_f32 / (steps_32 as f32));
+            max_sin_f32 = max_sin_f32.max((gedk_sin_faithful_f32::<HW_FMA>(x) - x.sin()).abs());
+            max_cos_f32 = max_cos_f32.max((gedk_cos_faithful_f32::<HW_FMA>(x) - x.cos()).abs());
+        }
+        assert!(
+            max_sin_f32 <= 5e-7,
+            "gedk_sin_faithful_f32[{label}] max_err = {max_sin_f32:e} > 5e-7"
+        );
+        assert!(
+            max_cos_f32 <= 5e-7,
+            "gedk_cos_faithful_f32[{label}] max_err = {max_cos_f32:e} > 5e-7"
+        );
+
+        // f32 special values: ±0, NaN, ±Inf.
+        assert_eq!(
+            gedk_sin_faithful_f32::<HW_FMA>(0.0_f32).to_bits(),
+            0.0_f32.to_bits()
+        );
+        assert_eq!(
+            gedk_sin_faithful_f32::<HW_FMA>(-0.0_f32).to_bits(),
+            (-0.0_f32).to_bits()
+        );
+        assert_eq!(gedk_cos_faithful_f32::<HW_FMA>(0.0_f32), 1.0_f32);
+        assert_eq!(gedk_cos_faithful_f32::<HW_FMA>(-0.0_f32), 1.0_f32);
+        assert!(gedk_sin_faithful_f32::<HW_FMA>(f32::NAN).is_nan());
+        assert!(gedk_cos_faithful_f32::<HW_FMA>(f32::NAN).is_nan());
+        assert!(gedk_sin_faithful_f32::<HW_FMA>(f32::INFINITY).is_nan());
+        assert!(gedk_cos_faithful_f32::<HW_FMA>(f32::INFINITY).is_nan());
+        assert!(gedk_sin_faithful_f32::<HW_FMA>(f32::NEG_INFINITY).is_nan());
+        assert!(gedk_cos_faithful_f32::<HW_FMA>(f32::NEG_INFINITY).is_nan());
     }
-    assert!(
-        max_sin_f64 <= 2e-15,
-        "gedk_sin_faithful_f64 max_err = {max_sin_f64:e} > 2e-15"
-    );
-    assert!(
-        max_cos_f64 <= 2e-15,
-        "gedk_cos_faithful_f64 max_err = {max_cos_f64:e} > 2e-15"
-    );
 
-    // f64 special values: ±0, NaN, ±Inf.
-    assert_eq!(gedk_sin_faithful_f64(0.0_f64).to_bits(), 0.0_f64.to_bits());
-    assert_eq!(
-        gedk_sin_faithful_f64(-0.0_f64).to_bits(),
-        (-0.0_f64).to_bits()
-    );
-    assert_eq!(gedk_cos_faithful_f64(0.0_f64), 1.0_f64);
-    assert_eq!(gedk_cos_faithful_f64(-0.0_f64), 1.0_f64);
-    assert!(gedk_sin_faithful_f64(f64::NAN).is_nan());
-    assert!(gedk_cos_faithful_f64(f64::NAN).is_nan());
-    assert!(gedk_sin_faithful_f64(f64::INFINITY).is_nan());
-    assert!(gedk_cos_faithful_f64(f64::INFINITY).is_nan());
-    assert!(gedk_sin_faithful_f64(f64::NEG_INFINITY).is_nan());
-    assert!(gedk_cos_faithful_f64(f64::NEG_INFINITY).is_nan());
-
-    // 2) f32 accuracy across [-32768, 32768] (target: <= 5e-7; actual <= 1 ULP).
-    let mut max_sin_f32 = 0.0_f32;
-    let mut max_cos_f32 = 0.0_f32;
-    let steps_32: i32 = 65_536;
-    for k in -steps_32..=steps_32 {
-        let x = (k as f32) * (32_768.0_f32 / (steps_32 as f32));
-        max_sin_f32 = max_sin_f32.max((gedk_sin_faithful_f32(x) - x.sin()).abs());
-        max_cos_f32 = max_cos_f32.max((gedk_cos_faithful_f32(x) - x.cos()).abs());
-    }
-    assert!(
-        max_sin_f32 <= 5e-7,
-        "gedk_sin_faithful_f32 max_err = {max_sin_f32:e} > 5e-7"
-    );
-    assert!(
-        max_cos_f32 <= 5e-7,
-        "gedk_cos_faithful_f32 max_err = {max_cos_f32:e} > 5e-7"
-    );
-
-    // f32 special values: ±0, NaN, ±Inf.
-    assert_eq!(gedk_sin_faithful_f32(0.0_f32).to_bits(), 0.0_f32.to_bits());
-    assert_eq!(
-        gedk_sin_faithful_f32(-0.0_f32).to_bits(),
-        (-0.0_f32).to_bits()
-    );
-    assert_eq!(gedk_cos_faithful_f32(0.0_f32), 1.0_f32);
-    assert_eq!(gedk_cos_faithful_f32(-0.0_f32), 1.0_f32);
-    assert!(gedk_sin_faithful_f32(f32::NAN).is_nan());
-    assert!(gedk_cos_faithful_f32(f32::NAN).is_nan());
-    assert!(gedk_sin_faithful_f32(f32::INFINITY).is_nan());
-    assert!(gedk_cos_faithful_f32(f32::INFINITY).is_nan());
-    assert!(gedk_sin_faithful_f32(f32::NEG_INFINITY).is_nan());
-    assert!(gedk_cos_faithful_f32(f32::NEG_INFINITY).is_nan());
+    check_mode::<true>("fma");
+    check_mode::<false>("no_fma");
 
     // 3) Verify selective prelude emission produces zero dead-code warnings under `-D dead_code`.
     let mut only_sin64 = String::new();
     emit_faithful_trig_prelude(true, false, false, false, &mut only_sin64);
-    assert!(only_sin64.contains("fn gedk_sin_faithful_small_f64("));
-    assert!(only_sin64.contains("fn gedk_sin_faithful_f64("));
-    assert!(!only_sin64.contains("fn gedk_cos_faithful_f64("));
-    assert!(!only_sin64.contains("fn gedk_sin_faithful_f32("));
-    assert!(!only_sin64.contains("fn gedk_cos_faithful_f32("));
+    assert!(only_sin64.contains("fn gedk_sin_faithful_small_f64<"));
+    assert!(only_sin64.contains("fn gedk_sin_faithful_f64<"));
+    assert!(!only_sin64.contains("fn gedk_cos_faithful_f64<"));
+    assert!(!only_sin64.contains("fn gedk_sin_faithful_f32<"));
+    assert!(!only_sin64.contains("fn gedk_cos_faithful_f32<"));
 
     let mut all_prelude = String::new();
     emit_faithful_trig_prelude(true, true, true, true, &mut all_prelude);
     let check_main = format!(
         "#![deny(dead_code)]\n{all_prelude}\nfn main() {{\n\
-         let s64 = gedk_sin_faithful_f64(1.23456789);\n\
-         let c64 = gedk_cos_faithful_f64(1.23456789);\n\
-         let s32 = gedk_sin_faithful_f32(1.2345679_f32);\n\
-         let c32 = gedk_cos_faithful_f32(1.2345679_f32);\n\
+         let s64 = gedk_sin_faithful_f64::<false>(1.23456789);\n\
+         let c64 = gedk_cos_faithful_f64::<false>(1.23456789);\n\
+         let s32 = gedk_sin_faithful_f32::<false>(1.2345679_f32);\n\
+         let c32 = gedk_cos_faithful_f32::<false>(1.2345679_f32);\n\
+         let s64_fma = gedk_sin_faithful_f64::<true>(1.23456789);\n\
+         let c64_fma = gedk_cos_faithful_f64::<true>(1.23456789);\n\
+         let s32_fma = gedk_sin_faithful_f32::<true>(1.2345679_f32);\n\
+         let c32_fma = gedk_cos_faithful_f32::<true>(1.2345679_f32);\n\
          assert!((s64 - 1.23456789_f64.sin()).abs() <= 2e-15);\n\
          assert!((c64 - 1.23456789_f64.cos()).abs() <= 2e-15);\n\
          assert!((s32 - 1.2345679_f32.sin()).abs() <= 5e-7);\n\
          assert!((c32 - 1.2345679_f32.cos()).abs() <= 5e-7);\n\
+         assert!((s64_fma - 1.23456789_f64.sin()).abs() <= 2e-15);\n\
+         assert!((c64_fma - 1.23456789_f64.cos()).abs() <= 2e-15);\n\
+         assert!((s32_fma - 1.2345679_f32.sin()).abs() <= 5e-7);\n\
+         assert!((c32_fma - 1.2345679_f32.cos()).abs() <= 5e-7);\n\
          }}\n"
     );
     let dir = fresh_temp_dir("faithful_trig_prelude_zero_dead_code");
@@ -1616,8 +1637,8 @@ export default createPlugin(QuadLfoDelay, {
         "Optimized mode must NOT emit gedk_sin_faithful_f64"
     );
     assert!(
-        fx03_fast.rust.contains("fn gedk_sin_faithful_f64(")
-            && count_non_def_occurrences(&fx03_fast.rust, "gedk_sin_faithful_f64(", "fn ") >= 2,
+        fx03_fast.rust.contains("fn gedk_sin_faithful_f64<")
+            && count_non_def_occurrences(&fx03_fast.rust, "gedk_sin_faithful_f64::<", "fn ") >= 2,
         "FastMath mode must emit and call gedk_sin_faithful_f64 in both process_sample and process_block"
     );
     assert!(
@@ -1645,8 +1666,8 @@ export default createPlugin(QuadLfoDelay, {
     .expect("emit quad fast");
     assert!(quad_opt.rust.contains("f64::sin(") && quad_opt.rust.contains("f64::cos("));
     assert!(
-        quad_fast.rust.contains("fn gedk_sin_faithful_f64(")
-            && quad_fast.rust.contains("fn gedk_cos_faithful_f64(")
+        quad_fast.rust.contains("fn gedk_sin_faithful_f64<")
+            && quad_fast.rust.contains("fn gedk_cos_faithful_f64<")
             && !quad_fast.rust.contains("f64::sin(")
             && !quad_fast.rust.contains("f64::cos("),
         "FastMath quadrature LFO must lower both sin and cos to branchless faithful helpers"
@@ -1659,7 +1680,7 @@ export default createPlugin(QuadLfoDelay, {
     )
     .expect("emit poly8 fast");
     assert!(
-        poly8_fast.rust.contains("fn gedk_sin_faithful_f64(")
+        poly8_fast.rust.contains("fn gedk_sin_faithful_f64<")
             && !poly8_fast.rust.contains("f64::sin(")
             && poly8_fast.rust.contains("fn gedk_soa_stage_0(")
             && !poly8_fast.rust.contains("fn gedk_soa_lane_0("),

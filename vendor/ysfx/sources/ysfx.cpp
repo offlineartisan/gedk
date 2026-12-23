@@ -938,6 +938,10 @@ ysfx_real ysfx_slider_scale_from_normalized_log(ysfx_real value, const ysfx_slid
         ysfx_real m = (curve->modifier - curve->min) / (curve->max - curve->min);
         ysfx_real mm1 = (m - 1) / m;
         mm1 *= mm1;
+        if (std::abs(mm1 - 1) < 0.0000001) {
+            // Midpoint (or degenerate) modifier makes mm1 == 1, whose limit is linear.
+            return ysfx_slider_scale_from_normalized_linear(value, curve);
+        }
         ysfx_real prefactor = (curve->max - curve->min) / (mm1 - 1);
         
         return prefactor * (std::pow(std::abs(mm1), value) - 1) + curve->min;
@@ -969,6 +973,10 @@ ysfx_real ysfx_slider_scale_to_normalized_log(ysfx_real value, const ysfx_slider
         ysfx_real m = (curve->modifier - curve->min) / (curve->max - curve->min);
         ysfx_real mm1 = (m - 1) / m;
         mm1 *= mm1;
+        if (std::abs(mm1 - 1) < 0.0000001) {
+            // Midpoint (or degenerate) modifier makes mm1 == 1, whose limit is linear.
+            return ysfx_slider_scale_to_normalized_linear(value, curve);
+        }
         ysfx_real inv_prefactor = (mm1 - 1) / (curve->max - curve->min);
 
         return std::log(std::abs((value - curve->min) * inv_prefactor + 1)) / std::log(std::abs(mm1));

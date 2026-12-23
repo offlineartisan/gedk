@@ -681,6 +681,16 @@ impl Oscilloscope {
         0
     }
 
+    /// Scales a sample by `inv_v` and clamps it to `[-1.0, 1.0]`, mapping `NaN` to `0.0`.
+    pub(crate) fn normalize_sample(sample: f32, inv_v: f32) -> f32 {
+        let scaled = sample * inv_v;
+        if scaled.is_nan() {
+            0.0
+        } else {
+            scaled.clamp(-1.0, 1.0)
+        }
+    }
+
     pub fn paint_scope(&self, bounds: Bounds<Pixels>, window: &mut Window) {
         let x0 = bounds.origin.x.0;
         let y0 = bounds.origin.y.0;
@@ -717,7 +727,7 @@ impl Oscilloscope {
             }
             let mut pb = PathBuilder::stroke(px(1.6));
             for i in 0..visible {
-                let s = (samples[trig + i] * inv_v).clamp(-1.0, 1.0);
+                let s = Self::normalize_sample(samples[trig + i], inv_v);
                 let px_x = x0 + (i as f32 / (visible - 1) as f32) * w;
                 let px_y = mid_y - s * half_h;
                 if i == 0 {
@@ -820,5 +830,24 @@ impl LevelMeter {
                 })
                 .size_full(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oscilloscope_normalize_sample_is_nan_safe() {
+        assert_eq!(Oscilloscope::normalize_sample(f32::NAN, 1.0), 0.0);
+        assert_eq!(Oscilloscope::normalize_sample(f32::INFINITY, 1.0), 1.0);
+        assert_eq!(Oscilloscope::normalize_sample(f32::NEG_INFINITY, 1.0), -1.0);
+        assert_eq!(Oscilloscope::normalize_sample(2.5, 1.0), 1.0);
+        assert_eq!(Oscilloscope::normalize_sample(-2.5, 1.0), -1.0);
+        assert_eq!(Oscilloscope::normalize_sample(0.25, 2.0), 0.5);
+        assert_eq!(
+            Oscilloscope::trigger_offset(&[f32::NAN, -1.0, 1.0, 0.0, 0.0, 0.0]),
+            2
+        );
     }
 }

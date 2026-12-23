@@ -943,43 +943,99 @@ pub fn emit_lookahead_bq_prelude(uses_single: bool, uses_dual: bool, out: &mut S
     }
 }
 
-const FAITHFUL_TRIG_SMALL_F64_SRC: &str = r#"/// Branchless, call-free faithful scalar `sin` core on `|r| <= pi/2`:
+const FAITHFUL_TRIG_SMALL_F64_SRC: &str = r#"/// Portable FMA helper for faithful trig (`vfmadd` when `HW_FMA`, plain `a*b+c` otherwise).
+#[inline(always)]
+fn gedk_trig_fma_f64<const HW_FMA: bool>(a: f64, b: f64, c: f64) -> f64 {
+    if HW_FMA { a.mul_add(b, c) } else { a * b + c }
+}
+
+/// Exact branchless rounding residual `a * b - p` where `p = a * b`.
+#[inline(always)]
+fn gedk_trig_two_prod_err_f64<const HW_FMA: bool>(a: f64, b: f64, p: f64) -> f64 {
+    if HW_FMA {
+        a.mul_add(b, -p)
+    } else {
+        const SPLIT: f64 = 134_217_729.0_f64; // 2^27 + 1
+        let ca = a * SPLIT;
+        let ah = ca - (ca - a);
+        let al = a - ah;
+        let cb = b * SPLIT;
+        let bh = cb - (cb - b);
+        let bl = b - bh;
+        ((ah * bh - p) + ah * bl + al * bh) + al * bl
+    }
+}
+
+/// Branchless, call-free faithful scalar `sin` core on `|r| <= pi/2`:
 /// 2-stream even/odd Estrin minimax polynomial (degree 17 in `r`, `<= 1 ULP` for `|x| <= 1e9`),
 /// paired with compensated `1 - r^2 / 8` split.
 #[inline(always)]
-fn gedk_sin_faithful_small_f64(r: f64, excess: f64) -> f64 {
+fn gedk_sin_faithful_small_f64<const HW_FMA: bool>(r: f64, excess: f64) -> f64 {
     let sq = r * r;
     let sq2 = sq * sq;
     let mut even = -7.642670687724871e-13_f64;
     let mut odd = 2.7179201917912595e-15_f64;
-    even = sq2.mul_add(even, -2.5052106606880957e-8_f64);
-    odd = sq2.mul_add(odd, 1.6058926884092414e-10_f64);
-    even = sq2.mul_add(even, -0.00019841269841190684_f64);
-    odd = sq2.mul_add(odd, 2.7557319208102686e-6_f64);
-    even = sq2.mul_add(even, -0.04166666666666665_f64);
-    odd = sq2.mul_add(odd, 0.00833333333333314_f64);
-    let curve = sq.mul_add(odd, even);
+    even = gedk_trig_fma_f64::<HW_FMA>(sq2, even, -2.5052106606880957e-8_f64);
+    odd = gedk_trig_fma_f64::<HW_FMA>(sq2, odd, 1.6058926884092414e-10_f64);
+    even = gedk_trig_fma_f64::<HW_FMA>(sq2, even, -0.00019841269841190684_f64);
+    odd = gedk_trig_fma_f64::<HW_FMA>(sq2, odd, 2.7557319208102686e-6_f64);
+    even = gedk_trig_fma_f64::<HW_FMA>(sq2, even, -0.04166666666666665_f64);
+    odd = gedk_trig_fma_f64::<HW_FMA>(sq2, odd, 0.00833333333333314_f64);
+    let curve = gedk_trig_fma_f64::<HW_FMA>(sq, odd, even);
     let eighth = r * -0.125_f64;
-    let high = eighth.mul_add(r, 1.0_f64);
-    let low = sq.mul_add(curve, eighth.mul_add(r, 1.0_f64 - high));
-    let minus_cos = sq.mul_add(0.41_f64, -1.0_f64);
-    r.mul_add(high, r.mul_add(low, excess * minus_cos))
+    let high = gedk_trig_fma_f64::<HW_FMA>(eighth, r, 1.0_f64);
+    let rem8 = if HW_FMA {
+        eighth.mul_add(r, 1.0_f64 - high)
+    } else {
+        let p8 = eighth * r;
+        let e8 = gedk_trig_two_prod_err_f64::<false>(eighth, r, p8);
+        ((1.0_f64 - high) + p8) + e8
+    };
+    let low = gedk_trig_fma_f64::<HW_FMA>(sq, curve, rem8);
+    let minus_cos = gedk_trig_fma_f64::<HW_FMA>(sq, 0.41_f64, -1.0_f64);
+    gedk_trig_fma_f64::<HW_FMA>(
+        r,
+        high,
+        gedk_trig_fma_f64::<HW_FMA>(r, low, excess * minus_cos),
+    )
 }
 "#;
 
 const FAITHFUL_SIN_F64_SRC: &str = r#"/// Branchless, call-free faithful scalar `sin(x)` in `f64` (`<= 1 ULP` for `|x| <= 1e9`).
 /// Uses 3-part Cody-Waite range reduction (`PI_HIGH + PI_MIDDLE + PI_LOW`) + 2-stream Estrin FMA.
 #[inline(always)]
-fn gedk_sin_faithful_f64(x: f64) -> f64 {
+fn gedk_sin_faithful_f64<const HW_FMA: bool>(x: f64) -> f64 {
     let whole = 6755399441055744.0_f64;
-    let shifted = x.mul_add(0.3183098861837907_f64, whole);
+    let shifted = gedk_trig_fma_f64::<HW_FMA>(x, 0.3183098861837907_f64, whole);
     let flip_bit = shifted.to_bits() << 63;
     let count = shifted - whole;
-    let rough = count.mul_add(-3.141592653589793_f64, x);
+    let pi_hi = 3.141592653589793_f64;
     let pi_mid = 1.2246467991473532e-16_f64;
-    let rest = rough - count * pi_mid;
-    let excess = count.mul_add(-2.9947698097183397e-33_f64, count.mul_add(pi_mid, rest - rough));
-    let y = gedk_sin_faithful_small_f64(rest, excess);
+    let (rest, excess) = if HW_FMA {
+        let rough = count.mul_add(-pi_hi, x);
+        let rest = rough - count * pi_mid;
+        let excess = count.mul_add(
+            -2.9947698097183397e-33_f64,
+            count.mul_add(pi_mid, rest - rough),
+        );
+        (rest, excess)
+    } else {
+        let p_hi = count * -pi_hi;
+        let rough = x + p_hi;
+        let e_hi = gedk_trig_two_prod_err_f64::<false>(count, -pi_hi, p_hi);
+        let s_err = (x - rough) + p_hi;
+        let corr = s_err + e_hi;
+        let t1 = rough + corr;
+        let v1 = t1 - rough;
+        let e1 = (rough - (t1 - v1)) + (corr - v1);
+        let c_mid = count * -pi_mid;
+        let rest = t1 + c_mid;
+        let v2 = rest - t1;
+        let e2 = (t1 - (rest - v2)) + (c_mid - v2);
+        let excess = count * -2.9947698097183397e-33_f64 - (e1 + e2);
+        if count == 0.0_f64 { (x, 0.0_f64) } else { (rest, excess) }
+    };
+    let y = gedk_sin_faithful_small_f64::<HW_FMA>(rest, excess);
     f64::from_bits(y.to_bits() ^ flip_bit)
 }
 "#;
@@ -987,68 +1043,166 @@ fn gedk_sin_faithful_f64(x: f64) -> f64 {
 const FAITHFUL_COS_F64_SRC: &str = r#"/// Branchless, call-free faithful scalar `cos(x)` in `f64` (`<= 1 ULP` for `|x| <= 1e9`).
 /// Uses phase-shifted 3-part Cody-Waite range reduction + 2-stream Estrin FMA.
 #[inline(always)]
-fn gedk_cos_faithful_f64(x: f64) -> f64 {
+fn gedk_cos_faithful_f64<const HW_FMA: bool>(x: f64) -> f64 {
     let whole = 6755399441055744.0_f64;
-    let shifted = (x + 1.5707963267948966_f64).mul_add(0.3183098861837907_f64, whole);
+    let shifted = gedk_trig_fma_f64::<HW_FMA>(x + 1.5707963267948966_f64, 0.3183098861837907_f64, whole);
     let flip_bit = shifted.to_bits() << 63;
     let count = (shifted - whole) - 0.5_f64;
     let pi_hi = 3.141592653589793_f64;
-    let rough = count.mul_add(-pi_hi, x);
-    let gained = count.mul_add(pi_hi, rough) - x;
     let pi_mid = 1.2246467991473532e-16_f64;
-    let rest = rough - count * pi_mid;
-    let excess = count.mul_add(-2.9947698097183397e-33_f64, count.mul_add(pi_mid, rest - rough));
-    let y = gedk_sin_faithful_small_f64(rest, excess + gained);
+    let (rest, excess) = if HW_FMA {
+        let rough = count.mul_add(-pi_hi, x);
+        let gained = count.mul_add(pi_hi, rough) - x;
+        let rest = rough - count * pi_mid;
+        let excess = count.mul_add(
+            -2.9947698097183397e-33_f64,
+            count.mul_add(pi_mid, rest - rough),
+        );
+        (rest, excess + gained)
+    } else {
+        let p_hi = count * -pi_hi;
+        let rough = x + p_hi;
+        let e_hi = gedk_trig_two_prod_err_f64::<false>(count, -pi_hi, p_hi);
+        let s_err = (x - rough) + p_hi;
+        let corr = s_err + e_hi;
+        let t1 = rough + corr;
+        let v1 = t1 - rough;
+        let e1 = (rough - (t1 - v1)) + (corr - v1);
+        let c_mid = count * -pi_mid;
+        let rest = t1 + c_mid;
+        let v2 = rest - t1;
+        let e2 = (t1 - (rest - v2)) + (c_mid - v2);
+        let excess = count * -2.9947698097183397e-33_f64 - (e1 + e2);
+        (rest, excess)
+    };
+    let y = gedk_sin_faithful_small_f64::<HW_FMA>(rest, excess);
     f64::from_bits(y.to_bits() ^ flip_bit)
 }
 "#;
 
-const FAITHFUL_TRIG_SMALL_F32_SRC: &str = r#"/// Branchless, call-free faithful scalar `sin` core in `f32` (`<= 1 ULP` for `|x| <= 32768`).
+const FAITHFUL_TRIG_SMALL_F32_SRC: &str = r#"/// Portable FMA helper for faithful `f32` trig (`vfmadd` when `HW_FMA`, plain `a*b+c` otherwise).
 #[inline(always)]
-fn gedk_sin_faithful_small_f32(r: f32, excess: f32) -> f32 {
+fn gedk_trig_fma_f32<const HW_FMA: bool>(a: f32, b: f32, c: f32) -> f32 {
+    if HW_FMA { a.mul_add(b, c) } else { a * b + c }
+}
+
+/// Exact branchless rounding residual `a * b - p` in `f32`.
+#[inline(always)]
+fn gedk_trig_two_prod_err_f32<const HW_FMA: bool>(a: f32, b: f32, p: f32) -> f32 {
+    if HW_FMA {
+        a.mul_add(b, -p)
+    } else {
+        const SPLIT: f32 = 4097.0_f32; // 2^12 + 1
+        let ca = a * SPLIT;
+        let ah = ca - (ca - a);
+        let al = a - ah;
+        let cb = b * SPLIT;
+        let bh = cb - (cb - b);
+        let bl = b - bh;
+        ((ah * bh - p) + ah * bl + al * bh) + al * bl
+    }
+}
+
+/// Branchless, call-free faithful scalar `sin` core in `f32` (`<= 1 ULP` for `|x| <= 32768`).
+#[inline(always)]
+fn gedk_sin_faithful_small_f32<const HW_FMA: bool>(r: f32, excess: f32) -> f32 {
     let sq = r * r;
     let sq2 = sq * sq;
-    let even = sq2.mul_add(-0.0001980515_f32, -0.041666567_f32);
-    let odd = sq2.mul_add(2.5966044e-6_f32, 0.008333_f32);
-    let curve = sq.mul_add(odd, even);
+    let even = gedk_trig_fma_f32::<HW_FMA>(sq2, -0.0001980515_f32, -0.041666567_f32);
+    let odd = gedk_trig_fma_f32::<HW_FMA>(sq2, 2.5966044e-6_f32, 0.008333_f32);
+    let curve = gedk_trig_fma_f32::<HW_FMA>(sq, odd, even);
     let eighth = r * -0.125_f32;
-    let high = eighth.mul_add(r, 1.0_f32);
-    let low = sq.mul_add(curve, eighth.mul_add(r, 1.0_f32 - high));
-    let minus_cos = sq.mul_add(0.41_f32, -1.0_f32);
-    r.mul_add(high, r.mul_add(low, excess * minus_cos))
+    let high = gedk_trig_fma_f32::<HW_FMA>(eighth, r, 1.0_f32);
+    let rem8 = if HW_FMA {
+        eighth.mul_add(r, 1.0_f32 - high)
+    } else {
+        let p8 = eighth * r;
+        let e8 = gedk_trig_two_prod_err_f32::<false>(eighth, r, p8);
+        ((1.0_f32 - high) + p8) + e8
+    };
+    let low = gedk_trig_fma_f32::<HW_FMA>(sq, curve, rem8);
+    let minus_cos = gedk_trig_fma_f32::<HW_FMA>(sq, 0.41_f32, -1.0_f32);
+    gedk_trig_fma_f32::<HW_FMA>(
+        r,
+        high,
+        gedk_trig_fma_f32::<HW_FMA>(r, low, excess * minus_cos),
+    )
 }
 "#;
 
 const FAITHFUL_SIN_F32_SRC: &str = r#"/// Branchless, call-free faithful scalar `sin(x)` in `f32` (`<= 1 ULP` for `|x| <= 32768`).
 #[inline(always)]
-fn gedk_sin_faithful_f32(x: f32) -> f32 {
+fn gedk_sin_faithful_f32<const HW_FMA: bool>(x: f32) -> f32 {
     let whole = 12582912.0_f32;
-    let shifted = x.mul_add(0.31830987_f32, whole);
+    let shifted = gedk_trig_fma_f32::<HW_FMA>(x, 0.31830987_f32, whole);
     let flip_bit = shifted.to_bits() << 31;
     let count = shifted - whole;
-    let rough = count.mul_add(-3.1415925_f32, x);
+    let pi_hi = 3.1415925_f32;
     let pi_mid = 1.509958e-7_f32;
-    let rest = rough - count * pi_mid;
-    let excess = count.mul_add(-3.430249e-15_f32, count.mul_add(pi_mid, rest - rough));
-    let y = gedk_sin_faithful_small_f32(rest, excess);
+    let (rest, excess) = if HW_FMA {
+        let rough = count.mul_add(-pi_hi, x);
+        let rest = rough - count * pi_mid;
+        let excess = count.mul_add(
+            -3.430249e-15_f32,
+            count.mul_add(pi_mid, rest - rough),
+        );
+        (rest, excess)
+    } else {
+        let p_hi = count * -pi_hi;
+        let rough = x + p_hi;
+        let e_hi = gedk_trig_two_prod_err_f32::<false>(count, -pi_hi, p_hi);
+        let s_err = (x - rough) + p_hi;
+        let corr = s_err + e_hi;
+        let t1 = rough + corr;
+        let v1 = t1 - rough;
+        let e1 = (rough - (t1 - v1)) + (corr - v1);
+        let c_mid = count * -pi_mid;
+        let rest = t1 + c_mid;
+        let v2 = rest - t1;
+        let e2 = (t1 - (rest - v2)) + (c_mid - v2);
+        let excess = count * -3.430249e-15_f32 - (e1 + e2);
+        if count == 0.0_f32 { (x, 0.0_f32) } else { (rest, excess) }
+    };
+    let y = gedk_sin_faithful_small_f32::<HW_FMA>(rest, excess);
     f32::from_bits(y.to_bits() ^ flip_bit)
 }
 "#;
 
 const FAITHFUL_COS_F32_SRC: &str = r#"/// Branchless, call-free faithful scalar `cos(x)` in `f32` (`<= 1 ULP` for `|x| <= 32768`).
 #[inline(always)]
-fn gedk_cos_faithful_f32(x: f32) -> f32 {
+fn gedk_cos_faithful_f32<const HW_FMA: bool>(x: f32) -> f32 {
     let whole = 12582912.0_f32;
-    let shifted = (x + 1.5707964_f32).mul_add(0.31830987_f32, whole);
+    let shifted = gedk_trig_fma_f32::<HW_FMA>(x + 1.5707964_f32, 0.31830987_f32, whole);
     let flip_bit = shifted.to_bits() << 31;
     let count = (shifted - whole) - 0.5_f32;
     let pi_hi = 3.1415925_f32;
-    let rough = count.mul_add(-pi_hi, x);
-    let gained = count.mul_add(pi_hi, rough) - x;
     let pi_mid = 1.509958e-7_f32;
-    let rest = rough - count * pi_mid;
-    let excess = count.mul_add(-3.430249e-15_f32, count.mul_add(pi_mid, rest - rough));
-    let y = gedk_sin_faithful_small_f32(rest, excess + gained);
+    let (rest, excess) = if HW_FMA {
+        let rough = count.mul_add(-pi_hi, x);
+        let gained = count.mul_add(pi_hi, rough) - x;
+        let rest = rough - count * pi_mid;
+        let excess = count.mul_add(
+            -3.430249e-15_f32,
+            count.mul_add(pi_mid, rest - rough),
+        );
+        (rest, excess + gained)
+    } else {
+        let p_hi = count * -pi_hi;
+        let rough = x + p_hi;
+        let e_hi = gedk_trig_two_prod_err_f32::<false>(count, -pi_hi, p_hi);
+        let s_err = (x - rough) + p_hi;
+        let corr = s_err + e_hi;
+        let t1 = rough + corr;
+        let v1 = t1 - rough;
+        let e1 = (rough - (t1 - v1)) + (corr - v1);
+        let c_mid = count * -pi_mid;
+        let rest = t1 + c_mid;
+        let v2 = rest - t1;
+        let e2 = (t1 - (rest - v2)) + (c_mid - v2);
+        let excess = count * -3.430249e-15_f32 - (e1 + e2);
+        (rest, excess)
+    };
+    let y = gedk_sin_faithful_small_f32::<HW_FMA>(rest, excess);
     f32::from_bits(y.to_bits() ^ flip_bit)
 }
 "#;
@@ -1088,113 +1242,262 @@ pub fn emit_faithful_trig_prelude(
     }
 }
 
+/// Portable FMA helper for faithful trig (`vfmadd` when `HW_FMA`, plain `a*b+c` otherwise).
+#[inline(always)]
+fn gedk_trig_fma_f64<const HW_FMA: bool>(a: f64, b: f64, c: f64) -> f64 {
+    if HW_FMA { a.mul_add(b, c) } else { a * b + c }
+}
+
+/// Exact branchless rounding residual `a * b - p` where `p = a * b`.
+#[inline(always)]
+fn gedk_trig_two_prod_err_f64<const HW_FMA: bool>(a: f64, b: f64, p: f64) -> f64 {
+    if HW_FMA {
+        a.mul_add(b, -p)
+    } else {
+        const SPLIT: f64 = 134_217_729.0_f64; // 2^27 + 1
+        let ca = a * SPLIT;
+        let ah = ca - (ca - a);
+        let al = a - ah;
+        let cb = b * SPLIT;
+        let bh = cb - (cb - b);
+        let bl = b - bh;
+        ((ah * bh - p) + ah * bl + al * bh) + al * bl
+    }
+}
+
 /// Branchless, call-free faithful scalar `sin` core on `|r| <= pi/2` (`f64`).
 #[inline(always)]
-fn gedk_sin_faithful_small_f64(r: f64, excess: f64) -> f64 {
+fn gedk_sin_faithful_small_f64<const HW_FMA: bool>(r: f64, excess: f64) -> f64 {
     let sq = r * r;
     let sq2 = sq * sq;
     let mut even = -7.642670687724871e-13_f64;
     let mut odd = 2.7179201917912595e-15_f64;
-    even = sq2.mul_add(even, -2.5052106606880957e-8_f64);
-    odd = sq2.mul_add(odd, 1.6058926884092414e-10_f64);
-    even = sq2.mul_add(even, -0.00019841269841190684_f64);
-    odd = sq2.mul_add(odd, 2.7557319208102686e-6_f64);
-    even = sq2.mul_add(even, -0.04166666666666665_f64);
-    odd = sq2.mul_add(odd, 0.00833333333333314_f64);
-    let curve = sq.mul_add(odd, even);
+    even = gedk_trig_fma_f64::<HW_FMA>(sq2, even, -2.5052106606880957e-8_f64);
+    odd = gedk_trig_fma_f64::<HW_FMA>(sq2, odd, 1.6058926884092414e-10_f64);
+    even = gedk_trig_fma_f64::<HW_FMA>(sq2, even, -0.00019841269841190684_f64);
+    odd = gedk_trig_fma_f64::<HW_FMA>(sq2, odd, 2.7557319208102686e-6_f64);
+    even = gedk_trig_fma_f64::<HW_FMA>(sq2, even, -0.04166666666666665_f64);
+    odd = gedk_trig_fma_f64::<HW_FMA>(sq2, odd, 0.00833333333333314_f64);
+    let curve = gedk_trig_fma_f64::<HW_FMA>(sq, odd, even);
     let eighth = r * -0.125_f64;
-    let high = eighth.mul_add(r, 1.0_f64);
-    let low = sq.mul_add(curve, eighth.mul_add(r, 1.0_f64 - high));
-    let minus_cos = sq.mul_add(0.41_f64, -1.0_f64);
-    r.mul_add(high, r.mul_add(low, excess * minus_cos))
+    let high = gedk_trig_fma_f64::<HW_FMA>(eighth, r, 1.0_f64);
+    let rem8 = if HW_FMA {
+        eighth.mul_add(r, 1.0_f64 - high)
+    } else {
+        let p8 = eighth * r;
+        let e8 = gedk_trig_two_prod_err_f64::<false>(eighth, r, p8);
+        ((1.0_f64 - high) + p8) + e8
+    };
+    let low = gedk_trig_fma_f64::<HW_FMA>(sq, curve, rem8);
+    let minus_cos = gedk_trig_fma_f64::<HW_FMA>(sq, 0.41_f64, -1.0_f64);
+    gedk_trig_fma_f64::<HW_FMA>(
+        r,
+        high,
+        gedk_trig_fma_f64::<HW_FMA>(r, low, excess * minus_cos),
+    )
 }
 
 /// Branchless, call-free faithful scalar `sin(x)` in `f64` (`<= 1 ULP` for `|x| <= 1e9`).
 #[inline(always)]
 #[allow(clippy::approx_constant)]
-pub fn gedk_sin_faithful_f64(x: f64) -> f64 {
+pub fn gedk_sin_faithful_f64<const HW_FMA: bool>(x: f64) -> f64 {
     let whole = 6755399441055744.0_f64;
-    let shifted = x.mul_add(0.3183098861837907_f64, whole);
+    let shifted = gedk_trig_fma_f64::<HW_FMA>(x, 0.3183098861837907_f64, whole);
     let flip_bit = shifted.to_bits() << 63;
     let count = shifted - whole;
-    let rough = count.mul_add(-3.141592653589793_f64, x);
+    let pi_hi = 3.141592653589793_f64;
     let pi_mid = 1.2246467991473532e-16_f64;
-    let rest = rough - count * pi_mid;
-    let excess = count.mul_add(
-        -2.9947698097183397e-33_f64,
-        count.mul_add(pi_mid, rest - rough),
-    );
-    let y = gedk_sin_faithful_small_f64(rest, excess);
+    let (rest, excess) = if HW_FMA {
+        let rough = count.mul_add(-pi_hi, x);
+        let rest = rough - count * pi_mid;
+        let excess = count.mul_add(
+            -2.9947698097183397e-33_f64,
+            count.mul_add(pi_mid, rest - rough),
+        );
+        (rest, excess)
+    } else {
+        let p_hi = count * -pi_hi;
+        let rough = x + p_hi;
+        let e_hi = gedk_trig_two_prod_err_f64::<false>(count, -pi_hi, p_hi);
+        let s_err = (x - rough) + p_hi;
+        let corr = s_err + e_hi;
+        let t1 = rough + corr;
+        let v1 = t1 - rough;
+        let e1 = (rough - (t1 - v1)) + (corr - v1);
+        let c_mid = count * -pi_mid;
+        let rest = t1 + c_mid;
+        let v2 = rest - t1;
+        let e2 = (t1 - (rest - v2)) + (c_mid - v2);
+        let excess = count * -2.9947698097183397e-33_f64 - (e1 + e2);
+        if count == 0.0_f64 { (x, 0.0_f64) } else { (rest, excess) }
+    };
+    let y = gedk_sin_faithful_small_f64::<HW_FMA>(rest, excess);
     f64::from_bits(y.to_bits() ^ flip_bit)
 }
 
 /// Branchless, call-free faithful scalar `cos(x)` in `f64` (`<= 1 ULP` for `|x| <= 1e9`).
 #[inline(always)]
 #[allow(clippy::approx_constant)]
-pub fn gedk_cos_faithful_f64(x: f64) -> f64 {
+pub fn gedk_cos_faithful_f64<const HW_FMA: bool>(x: f64) -> f64 {
     let whole = 6755399441055744.0_f64;
-    let shifted = (x + 1.5707963267948966_f64).mul_add(0.3183098861837907_f64, whole);
+    let shifted =
+        gedk_trig_fma_f64::<HW_FMA>(x + 1.5707963267948966_f64, 0.3183098861837907_f64, whole);
     let flip_bit = shifted.to_bits() << 63;
     let count = (shifted - whole) - 0.5_f64;
     let pi_hi = 3.141592653589793_f64;
-    let rough = count.mul_add(-pi_hi, x);
-    let gained = count.mul_add(pi_hi, rough) - x;
     let pi_mid = 1.2246467991473532e-16_f64;
-    let rest = rough - count * pi_mid;
-    let excess = count.mul_add(
-        -2.9947698097183397e-33_f64,
-        count.mul_add(pi_mid, rest - rough),
-    );
-    let y = gedk_sin_faithful_small_f64(rest, excess + gained);
+    let (rest, excess) = if HW_FMA {
+        let rough = count.mul_add(-pi_hi, x);
+        let gained = count.mul_add(pi_hi, rough) - x;
+        let rest = rough - count * pi_mid;
+        let excess = count.mul_add(
+            -2.9947698097183397e-33_f64,
+            count.mul_add(pi_mid, rest - rough),
+        );
+        (rest, excess + gained)
+    } else {
+        let p_hi = count * -pi_hi;
+        let rough = x + p_hi;
+        let e_hi = gedk_trig_two_prod_err_f64::<false>(count, -pi_hi, p_hi);
+        let s_err = (x - rough) + p_hi;
+        let corr = s_err + e_hi;
+        let t1 = rough + corr;
+        let v1 = t1 - rough;
+        let e1 = (rough - (t1 - v1)) + (corr - v1);
+        let c_mid = count * -pi_mid;
+        let rest = t1 + c_mid;
+        let v2 = rest - t1;
+        let e2 = (t1 - (rest - v2)) + (c_mid - v2);
+        let excess = count * -2.9947698097183397e-33_f64 - (e1 + e2);
+        (rest, excess)
+    };
+    let y = gedk_sin_faithful_small_f64::<HW_FMA>(rest, excess);
     f64::from_bits(y.to_bits() ^ flip_bit)
+}
+
+/// Portable FMA helper for faithful `f32` trig (`vfmadd` when `HW_FMA`, plain `a*b+c` otherwise).
+#[inline(always)]
+fn gedk_trig_fma_f32<const HW_FMA: bool>(a: f32, b: f32, c: f32) -> f32 {
+    if HW_FMA { a.mul_add(b, c) } else { a * b + c }
+}
+
+/// Exact branchless rounding residual `a * b - p` in `f32`.
+#[inline(always)]
+fn gedk_trig_two_prod_err_f32<const HW_FMA: bool>(a: f32, b: f32, p: f32) -> f32 {
+    if HW_FMA {
+        a.mul_add(b, -p)
+    } else {
+        const SPLIT: f32 = 4097.0_f32; // 2^12 + 1
+        let ca = a * SPLIT;
+        let ah = ca - (ca - a);
+        let al = a - ah;
+        let cb = b * SPLIT;
+        let bh = cb - (cb - b);
+        let bl = b - bh;
+        ((ah * bh - p) + ah * bl + al * bh) + al * bl
+    }
 }
 
 /// Branchless, call-free faithful scalar `sin` core on `|r| <= pi/2` (`f32`).
 #[inline(always)]
-fn gedk_sin_faithful_small_f32(r: f32, excess: f32) -> f32 {
+fn gedk_sin_faithful_small_f32<const HW_FMA: bool>(r: f32, excess: f32) -> f32 {
     let sq = r * r;
     let sq2 = sq * sq;
-    let even = sq2.mul_add(-0.0001980515_f32, -0.041666567_f32);
-    let odd = sq2.mul_add(2.5966044e-6_f32, 0.008333_f32);
-    let curve = sq.mul_add(odd, even);
+    let even = gedk_trig_fma_f32::<HW_FMA>(sq2, -0.0001980515_f32, -0.041666567_f32);
+    let odd = gedk_trig_fma_f32::<HW_FMA>(sq2, 2.5966044e-6_f32, 0.008333_f32);
+    let curve = gedk_trig_fma_f32::<HW_FMA>(sq, odd, even);
     let eighth = r * -0.125_f32;
-    let high = eighth.mul_add(r, 1.0_f32);
-    let low = sq.mul_add(curve, eighth.mul_add(r, 1.0_f32 - high));
-    let minus_cos = sq.mul_add(0.41_f32, -1.0_f32);
-    r.mul_add(high, r.mul_add(low, excess * minus_cos))
+    let high = gedk_trig_fma_f32::<HW_FMA>(eighth, r, 1.0_f32);
+    let rem8 = if HW_FMA {
+        eighth.mul_add(r, 1.0_f32 - high)
+    } else {
+        let p8 = eighth * r;
+        let e8 = gedk_trig_two_prod_err_f32::<false>(eighth, r, p8);
+        ((1.0_f32 - high) + p8) + e8
+    };
+    let low = gedk_trig_fma_f32::<HW_FMA>(sq, curve, rem8);
+    let minus_cos = gedk_trig_fma_f32::<HW_FMA>(sq, 0.41_f32, -1.0_f32);
+    gedk_trig_fma_f32::<HW_FMA>(
+        r,
+        high,
+        gedk_trig_fma_f32::<HW_FMA>(r, low, excess * minus_cos),
+    )
 }
 
 /// Branchless, call-free faithful scalar `sin(x)` in `f32` (`<= 1 ULP` for `|x| <= 32768`).
 #[inline(always)]
 #[allow(clippy::approx_constant)]
-pub fn gedk_sin_faithful_f32(x: f32) -> f32 {
+pub fn gedk_sin_faithful_f32<const HW_FMA: bool>(x: f32) -> f32 {
     let whole = 12582912.0_f32;
-    let shifted = x.mul_add(0.31830987_f32, whole);
+    let shifted = gedk_trig_fma_f32::<HW_FMA>(x, 0.31830987_f32, whole);
     let flip_bit = shifted.to_bits() << 31;
     let count = shifted - whole;
-    let rough = count.mul_add(-3.1415925_f32, x);
+    let pi_hi = 3.1415925_f32;
     let pi_mid = 1.509958e-7_f32;
-    let rest = rough - count * pi_mid;
-    let excess = count.mul_add(-3.430249e-15_f32, count.mul_add(pi_mid, rest - rough));
-    let y = gedk_sin_faithful_small_f32(rest, excess);
+    let (rest, excess) = if HW_FMA {
+        let rough = count.mul_add(-pi_hi, x);
+        let rest = rough - count * pi_mid;
+        let excess = count.mul_add(
+            -3.430249e-15_f32,
+            count.mul_add(pi_mid, rest - rough),
+        );
+        (rest, excess)
+    } else {
+        let p_hi = count * -pi_hi;
+        let rough = x + p_hi;
+        let e_hi = gedk_trig_two_prod_err_f32::<false>(count, -pi_hi, p_hi);
+        let s_err = (x - rough) + p_hi;
+        let corr = s_err + e_hi;
+        let t1 = rough + corr;
+        let v1 = t1 - rough;
+        let e1 = (rough - (t1 - v1)) + (corr - v1);
+        let c_mid = count * -pi_mid;
+        let rest = t1 + c_mid;
+        let v2 = rest - t1;
+        let e2 = (t1 - (rest - v2)) + (c_mid - v2);
+        let excess = count * -3.430249e-15_f32 - (e1 + e2);
+        if count == 0.0_f32 { (x, 0.0_f32) } else { (rest, excess) }
+    };
+    let y = gedk_sin_faithful_small_f32::<HW_FMA>(rest, excess);
     f32::from_bits(y.to_bits() ^ flip_bit)
 }
 
 /// Branchless, call-free faithful scalar `cos(x)` in `f32` (`<= 1 ULP` for `|x| <= 32768`).
 #[inline(always)]
 #[allow(clippy::approx_constant)]
-pub fn gedk_cos_faithful_f32(x: f32) -> f32 {
+pub fn gedk_cos_faithful_f32<const HW_FMA: bool>(x: f32) -> f32 {
     let whole = 12582912.0_f32;
-    let shifted = (x + 1.5707964_f32).mul_add(0.31830987_f32, whole);
+    let shifted = gedk_trig_fma_f32::<HW_FMA>(x + 1.5707964_f32, 0.31830987_f32, whole);
     let flip_bit = shifted.to_bits() << 31;
     let count = (shifted - whole) - 0.5_f32;
     let pi_hi = 3.1415925_f32;
-    let rough = count.mul_add(-pi_hi, x);
-    let gained = count.mul_add(pi_hi, rough) - x;
     let pi_mid = 1.509958e-7_f32;
-    let rest = rough - count * pi_mid;
-    let excess = count.mul_add(-3.430249e-15_f32, count.mul_add(pi_mid, rest - rough));
-    let y = gedk_sin_faithful_small_f32(rest, excess + gained);
+    let (rest, excess) = if HW_FMA {
+        let rough = count.mul_add(-pi_hi, x);
+        let gained = count.mul_add(pi_hi, rough) - x;
+        let rest = rough - count * pi_mid;
+        let excess = count.mul_add(
+            -3.430249e-15_f32,
+            count.mul_add(pi_mid, rest - rough),
+        );
+        (rest, excess + gained)
+    } else {
+        let p_hi = count * -pi_hi;
+        let rough = x + p_hi;
+        let e_hi = gedk_trig_two_prod_err_f32::<false>(count, -pi_hi, p_hi);
+        let s_err = (x - rough) + p_hi;
+        let corr = s_err + e_hi;
+        let t1 = rough + corr;
+        let v1 = t1 - rough;
+        let e1 = (rough - (t1 - v1)) + (corr - v1);
+        let c_mid = count * -pi_mid;
+        let rest = t1 + c_mid;
+        let v2 = rest - t1;
+        let e2 = (t1 - (rest - v2)) + (c_mid - v2);
+        let excess = count * -3.430249e-15_f32 - (e1 + e2);
+        (rest, excess)
+    };
+    let y = gedk_sin_faithful_small_f32::<HW_FMA>(rest, excess);
     f32::from_bits(y.to_bits() ^ flip_bit)
 }
 
@@ -1493,10 +1796,10 @@ pub fn emit(ctx: &EmitRustContext<'_>) -> String {
     }
     crate::native_dsp::emit_compiled_dsp_trait_impl(ctx.compiled_dsp_trait, &mut body);
 
-    let uses_sin_f64 = body.contains("gedk_sin_faithful_f64(");
-    let uses_cos_f64 = body.contains("gedk_cos_faithful_f64(");
-    let uses_sin_f32 = body.contains("gedk_sin_faithful_f32(");
-    let uses_cos_f32 = body.contains("gedk_cos_faithful_f32(");
+    let uses_sin_f64 = body.contains("gedk_sin_faithful_f64::<");
+    let uses_cos_f64 = body.contains("gedk_cos_faithful_f64::<");
+    let uses_sin_f32 = body.contains("gedk_sin_faithful_f32::<");
+    let uses_cos_f32 = body.contains("gedk_cos_faithful_f32::<");
     emit_faithful_trig_prelude(
         uses_sin_f64,
         uses_cos_f64,
@@ -9893,14 +10196,14 @@ fn emit_math1_rs_checked(
     match f {
         MathFn1::Sin => {
             if use_faithful_math {
-                format!("gedk_sin_faithful_f64({a})")
+                format!("gedk_sin_faithful_f64::<HW_FMA>({a})")
             } else {
                 format!("f64::sin({a})")
             }
         }
         MathFn1::Cos => {
             if use_faithful_math {
-                format!("gedk_cos_faithful_f64({a})")
+                format!("gedk_cos_faithful_f64::<HW_FMA>({a})")
             } else {
                 format!("f64::cos({a})")
             }
