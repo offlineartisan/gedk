@@ -16,6 +16,7 @@ pub mod text;
 pub mod text_area;
 pub mod text_input;
 pub mod tooltip;
+pub mod wavetable;
 
 pub use activity::{ActivityIndicator, ActivityPattern, Shimmer, activity_indicator, skeleton};
 pub use canvas::{Canvas, CanvasWithPrepaint, canvas, canvas_with_prepaint};
@@ -38,3 +39,7 @@ pub use text::TextElement;
 pub use text_area::{TextArea, TextColorSpan, TextHighlight, text_area};
 pub use text_input::{TextInput, TextInputState, text_input};
 pub use tooltip::{DEFAULT_TOOLTIP_DELAY, TooltipElement, TooltipExt, TooltipPlacement};
+pub use wavetable::{
+    ImpulseResponse, ImpulseResponseView, Wavetable, WavetableCase, WavetableStyle, WavetableTrace,
+    WavetableView, impulse_response, wavetable,
+};

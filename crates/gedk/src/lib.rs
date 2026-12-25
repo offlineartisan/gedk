@@ -125,9 +125,11 @@ pub use elements::{
     ImageSource, Menu, MenuButton, MenuItem, MenuItemKind, ProgressIndicator, Radio, RadioGroup,
     Select, SelectOption, Slider, Svg, Switch, Tabs, TextArea, TextColorSpan, TextElement,
     TextHighlight, TextInput, TextInputState, TooltipElement, TooltipExt, TooltipPlacement,
-    UniformList, anchored, button, canvas, canvas_with_prepaint, checkbox, deferred, dialog, div,
-    icon, img, menu, menu_button, progress_indicator, radio, radio_group, select, slider, svg,
-    switch, tabs, text_area, text_input, uniform_list,
+    ImpulseResponse, ImpulseResponseView, impulse_response,
+    UniformList, Wavetable, WavetableCase, WavetableStyle, WavetableTrace, WavetableView, anchored,
+    button, canvas, canvas_with_prepaint, checkbox, deferred, dialog, div, icon, img, menu,
+    menu_button, progress_indicator, radio, radio_group, select, slider, svg, switch, tabs,
+    text_area, text_input, uniform_list, wavetable,
 };
 pub use entity::{AnyEntity, Entity, EntityId, EventEmitter, Global, Subscription, WeakEntity};
 pub use executor::{BackgroundExecutor, ForegroundExecutor, Task, block_on};
@@ -237,12 +239,14 @@ pub mod prelude {
         Subscription, Svg, Switch, T3CodeTransport, Tabs, Task, TextArea, TextColorSpan,
         TextElement, TextHighlight, TextInput, TextInputEvent, TextInputState, Theme, ThemeFamily,
         TooltipElement, TooltipExt, TooltipPlacement, TouchEvent, TouchPhase, TransformationMatrix,
-        UniformList, WeakEntity, WhiteSpace, Window, actions, anchored, black, bounce, button,
+        ImpulseResponse, ImpulseResponseView, impulse_response,
+        UniformList, Wavetable, WavetableStyle, WavetableView, WeakEntity, WhiteSpace, Window, actions, anchored, black, bounce, button,
         canvas, canvas_with_prepaint, checkbox, deferred, dialog, div, ease_in_out,
         ease_in_out_cubic, ease_out_quint, fill, hsla, icon, img, linear, linear_color_stop,
         linear_gradient, menu, menu_button, outline, point, progress_indicator, pulsating_between,
         px, quad, quadratic, radio, radio_group, relative, rems, rgb, rgba, select, size, slider,
-        svg, switch, tabs, text_area, text_input, transparent_black, uniform_list, white,
+        svg, switch, tabs, text_area, text_input, transparent_black, uniform_list, wavetable,
+        white,
     };
     #[cfg(feature = "renderer-gpu")]
     pub use crate::RunContext;

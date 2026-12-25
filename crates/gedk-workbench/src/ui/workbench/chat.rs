@@ -613,4 +613,13 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn every_design_has_a_wavetable_look() {
+        let ids: Vec<_> = DESIGNS.iter().map(|design| design.id).collect();
+        for id in &ids {
+            assert!(gedk::WavetableStyle::for_design(id).is_some(), "{id}");
+        }
+        assert_eq!(ids.len(), gedk::WavetableStyle::DESIGNS.len());
+    }
 }

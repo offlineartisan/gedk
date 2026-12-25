@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Installs free sounds where Wavetable::installed() and ImpulseResponse::installed() look.
+
+    scripts/install-sound-packs [AirwindowsImpulses.zip]
+
+Downloads the Adventure Kid waveforms (4363 single cycles, CC0) from adventurekid.se. The
+Airwindows impulse responses ("totally free and unencumbered", by their author) have no stable
+address, so give the path of the zip.
+"""
+
+import io
+import os
+import re
+import sys
+import urllib.request
+import zipfile
+from pathlib import Path
+
+SITE = "https://www.adventurekid.se/AKRTfiles/"
+
+# Folder in the pack: heading and name in the list.
+WAVES = {
+    "bw_perfectwaves": ("Basic", "Perfect Waves"),
+    "bw_sin": ("Basic", "Sine"),
+    "bw_tri": ("Basic", "Triangle"),
+    "bw_saw": ("Basic", "Saw"),
+    "bw_sawbright": ("Basic", "Saw Bright"),
+    "bw_sawgap": ("Basic", "Saw Gap"),
+    "bw_sawrounded": ("Basic", "Saw Rounded"),
+    "bw_squ": ("Basic", "Square"),
+    "bw_squrounded": ("Basic", "Square Rounded"),
+    "bw_blended": ("Basic", "Blended"),
+    "aguitar": ("Instruments", "Acoustic Guitar"),
+    "altosax": ("Instruments", "Alto Sax"),
+    "cello": ("Instruments", "Cello"),
+    "clarinett": ("Instruments", "Clarinet"),
+    "clavinet": ("Instruments", "Clavinet"),
+    "dbass": ("Instruments", "Double Bass"),
+    "ebass": ("Instruments", "Electric Bass"),
+    "eguitar": ("Instruments", "Electric Guitar"),
+    "eorgan": ("Instruments", "Electric Organ"),
+    "epiano": ("Instruments", "Electric Piano"),
+    "flute": ("Instruments", "Flute"),
+    "hvoice": ("Instruments", "Human Voice"),
+    "oboe": ("Instruments", "Oboe"),
+    "piano": ("Instruments", "Piano"),
+    "stringbox": ("Instruments", "String Box"),
+    "theremin": ("Instruments", "Theremin"),
+    "violin": ("Instruments", "Violin"),
+    "c604": ("Machines", "C604"),
+    "bitreduced": ("Machines", "Bit Reduced"),
+    "oscchip": ("Machines", "Oscillator Chip"),
+    "vgame": ("Machines", "Video Game"),
+    "vgamebasic": ("Machines", "Video Game Basic"),
+    "fmsynth": ("Synthesis", "FM Synth"),
+    "granular": ("Synthesis", "Granular"),
+    "linear": ("Synthesis", "Linear"),
+    "overtone": ("Synthesis", "Overtone"),
+    "pluckalgo": ("Synthesis", "Pluck Algorithm"),
+    "sinharm": ("Synthesis", "Sine Harmonics"),
+    "symetric": ("Synthesis", "Symmetric"),
+    "hdrawn": ("Synthesis", "Hand Drawn"),
+    "birds": ("Textures", "Birds"),
+    "distorted": ("Textures", "Distorted"),
+    "raw": ("Textures", "Raw"),
+    "snippets": ("Textures", "Snippets"),
+    "stereo": ("Textures", "Stereo"),
+}
+
+IMPULSES = {"Plate": "Plates", "Prime": "Prime", "Room": "Rooms"}
+
+
+def data_folder():
+    home = Path.home()
+    if sys.platform == "darwin":
+        data = home / "Library/Application Support"
+    elif os.name == "nt":
+        data = Path(os.environ["APPDATA"])
+    else:
+        data = Path(os.environ.get("XDG_DATA_HOME") or home / ".local/share")
+    return data / "gedk"
+
+
+def download(path):
+    print("downloading", SITE + path)
+    with urllib.request.urlopen(SITE + path, timeout=120) as reply:
+        return zipfile.ZipFile(io.BytesIO(reply.read()))
+
+
+def write(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
+def install_waves(top):
+    count = 0
+    # Names in a zip are not trusted: only their last parts are used, and only as checked here.
+    for item in (pack := download("AKWF/AKWF.zip")).infolist():
+        match = re.search(r"AKWF_(\w+)/(\w+\.wav)$", item.filename)
+        if not match:
+            continue
+        folder, file = match.groups()
+        if folder.isdigit():
+            heading, name = "Collections", f"Collection {int(folder):02}"
+        else:
+            heading, name = WAVES.get(folder, ("More", folder))
+        write(top / f"AKWF {heading}" / name / file, pack.read(item))
+        count += 1
+    for item in (pack := download("AKWF_NES/AKWF_nes.zip")).infolist():
+        match = re.search(r"(\w+\.wav)$", item.filename)
+        if not match:
+            continue
+        # The noise is a recording and not one cycle.
+        noise = "noise" in item.filename
+        name = "NES Noise.wav" if noise else f"NES/{match[1]}"
+        write(top / "AKWF Machines" / name, pack.read(item))
+        count += 1
+    print(f"{count} waveforms in {top}")
+
+
+def install_impulses(top, path):
+    count = 0
+    with zipfile.ZipFile(path) as pack:
+        for item in pack.infolist():
+            match = re.search(r"(\w+)\.(aiff?|wav|pdf)$", item.filename)
+            if not match:
+                continue
+            name, extension = match.groups()
+            if extension == "pdf":
+                write(top / f"{name}.pdf", pack.read(item))
+                continue
+            words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
+            heading = IMPULSES.get(words.split()[0], "Places")
+            write(top / f"Airwindows {heading}" / f"{words}.{extension}", pack.read(item))
+            count += 1
+    print(f"{count} impulse responses in {top}")
+
+
+def main():
+    if len(sys.argv) > 2 or sys.argv[1:2] in (["-h"], ["--help"]):
+        sys.exit(__doc__.strip())
+    if len(sys.argv) == 2:
+        install_impulses(data_folder() / "impulses", sys.argv[1])
+    install_waves(data_folder() / "wavetables")
+
+
+main()

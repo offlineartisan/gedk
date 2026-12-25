@@ -245,6 +245,7 @@ pub fn uniform_list<R: IntoElement>(
         explicit_scroll_offset: None,
         scroll_handle: None,
         hide_scrollbars: false,
+        scrollbar_colors: None,
         style: StyleRefinement::default(),
         render_range: Box::new(move |range, window, cx| {
             render_range(range, window, cx)
@@ -263,6 +264,7 @@ pub struct UniformList {
     explicit_scroll_offset: Option<Pixels>,
     scroll_handle: Option<crate::scroll::ScrollHandle>,
     hide_scrollbars: bool,
+    scrollbar_colors: Option<(crate::color::Rgba, crate::color::Rgba)>,
     style: StyleRefinement,
     render_range: UniformListRenderFn,
 }
@@ -289,6 +291,17 @@ impl UniformList {
     /// Hides the automatic vertical scrollbar overlay.
     pub fn hide_scrollbars(mut self) -> Self {
         self.hide_scrollbars = true;
+        self
+    }
+
+    /// Draws the scrollbar in these colours instead of the theme's, for a list on a surface that
+    /// the theme does not know.
+    pub fn scrollbar_colors(
+        mut self,
+        track: crate::color::Rgba,
+        thumb: crate::color::Rgba,
+    ) -> Self {
+        self.scrollbar_colors = Some((track, thumb));
         self
     }
 }
@@ -559,7 +572,12 @@ impl Element for UniformList {
             }
         });
         if prepaint.show_scrollbar {
-            let theme = window.theme(cx);
+            let mut theme = window.theme(cx);
+            if let Some((track, thumb)) = self.scrollbar_colors {
+                theme.scrollbar_track = track;
+                theme.scrollbar_thumb = thumb;
+                theme.scrollbar_thumb_hover = thumb;
+            }
             crate::scroll::paint_scrollbars(
                 window,
                 &theme,
