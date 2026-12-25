@@ -8,18 +8,21 @@
 //! agent snapshot refresh at 4 Hz on change.
 
 mod agent;
+mod apps;
 mod canvas_tools;
 #[path = "../../sections/canvas/src/view.rs"]
 mod canvas_view;
 mod chat;
 #[path = "../../sections/chat/src/view.rs"]
 mod chat_view;
+mod links;
 mod metrics;
 mod preview;
 mod projects;
 #[path = "../../sections/protocol.rs"]
 mod protocol;
 mod rail;
+mod scope;
 pub mod section_pane;
 mod sections;
 #[path = "../../sections/selection/src/view.rs"]
@@ -70,6 +73,9 @@ const NEW_APP_POLL: Duration = Duration::from_secs(2);
 /// The strip's height in logical pixels.
 const STRIP_H: f32 = 40.0;
 const SINGLE_ROW_WIDTH: f32 = 1040.0;
+
+/// What the canvas of every app without one of its own is called.
+const SHARED_CANVAS: &str = "Shared canvas";
 
 const LABEL: Ty = Ty::mono_ui(12.0, 1.5);
 const SMALL: Ty = Ty::mono_ui(11.0, 1.5);
@@ -175,6 +181,8 @@ pub(super) enum GhostPhase {
 
 /// State of a pending new app request on the canvas.
 pub(super) struct PendingBuild {
+    /// The app canvas it is on.
+    pub canvas: String,
     /// Canonicalized workspace root the agent is adding a module to.
     pub workspace: PathBuf,
     /// Snapped canvas position of the ghost frame.
@@ -486,9 +494,11 @@ pub struct Workbench {
     high_res_tx: mpsc::Sender<(AppKey, Option<Arc<RgbaFrame>>)>,
     high_res_rx: mpsc::Receiver<(AppKey, Option<Arc<RgbaFrame>>)>,
     cached_loads_started: HashSet<AppKey>,
+    /// Pictures still being read from disk.
+    cached_loads_pending: HashSet<AppKey>,
     frame_saved_once: HashSet<AppKey>,
-    thumb_tx: mpsc::Sender<(AppKey, Arc<RgbaFrame>)>,
-    thumb_rx: mpsc::Receiver<(AppKey, Arc<RgbaFrame>)>,
+    thumb_tx: mpsc::Sender<(AppKey, Option<Arc<RgbaFrame>>)>,
+    thumb_rx: mpsc::Receiver<(AppKey, Option<Arc<RgbaFrame>>)>,
     lazy_limits_configured: bool,
     rail: rail::RailState,
     agents: agent::Agents,
@@ -511,6 +521,7 @@ pub struct Workbench {
     /// Monotonic counter for freshly scaffolded sandbox apps created from the canvas menu.
     sandbox_seq: u32,
     chat: chat::Chat,
+    apps: apps::AppState,
     tools_open: bool,
     preview: preview::PreviewState,
     /// Active new app ghost frame, if any.
@@ -558,6 +569,8 @@ pub struct Workbench {
     /// Watches project root `Cargo.toml` files so adding/removing workspace members is picked up
     /// live without restarting the app.
     manifest_watcher: Option<(crate::workbench::watch::Watcher, mpsc::Receiver<()>)>,
+    /// The manifests `manifest_watcher` watches.
+    watched_manifests: Vec<PathBuf>,
 }
 
 impl Workbench {
@@ -570,30 +583,10 @@ impl Workbench {
         let mut canvas = CanvasStore::load(&deps.cfg.data_dir);
         // Keep the layout and named views. A previous session's selection must not
         // start a worker or leave the new session zoomed into an arbitrary frame.
-        canvas.clear_selection();
-        canvas.camera = canvas::Camera::default();
+        canvas.forget_selections();
         if supported {
             projects.discover_all(&deps.cfg.cargo);
         }
-        let manifest_watcher = if supported {
-            let roots: Vec<PathBuf> = projects
-                .store
-                .records
-                .iter()
-                .map(|r| r.manifest.clone())
-                .collect();
-            if roots.is_empty() {
-                None
-            } else {
-                Some(crate::workbench::watch::Watcher::start_waking(
-                    roots,
-                    crate::workbench::watch::DEBOUNCE,
-                    projects.wake.clone(),
-                ))
-            }
-        } else {
-            None
-        };
         let (thumb_tx, thumb_rx) = mpsc::channel();
         let (high_res_tx, high_res_rx) = mpsc::channel();
         let default_workspace = deps
@@ -623,9 +616,7 @@ impl Workbench {
             .ok()
         };
         let beam = BeamNodeManager::new(projects.wake.clone());
-        let mut chat = chat::Chat::new(cx);
-        chat.open = !canvas.frames.iter().any(|f| !canvas.is_removed(&f.key()));
-        Self {
+        let mut wb = Self {
             focus: cx.focus_handle(),
             metrics: metrics::Metrics::default(),
             cfg: deps.cfg,
@@ -650,6 +641,7 @@ impl Workbench {
             high_res_tx,
             high_res_rx,
             cached_loads_started: HashSet::new(),
+            cached_loads_pending: HashSet::new(),
             frame_saved_once: HashSet::new(),
             thumb_tx,
             thumb_rx,
@@ -665,7 +657,8 @@ impl Workbench {
             last_bus_revision: 0,
             pending_select_workspace: None,
             sandbox_seq: 0,
-            chat,
+            chat: chat::Chat::new(cx),
+            apps: apps::AppState::default(),
             tools_open: false,
             preview: preview::PreviewState::default(),
             ghost: None,
@@ -697,14 +690,55 @@ impl Workbench {
             custom_size: None,
             clear_path_input: None,
             pending_shot: None,
-            manifest_watcher,
+            manifest_watcher: None,
+            watched_manifests: Vec::new(),
+        };
+        // An app canvas comes back with its conversation beside it.
+        wb.chat.open = wb.current_canvas().is_some() || wb.visible_frame_refs().is_empty();
+        wb.apps.resting = wb.canvas.loaded_from_disk;
+        wb.watch_manifests();
+        wb
+    }
+
+    /// Watches every project's `Cargo.toml`, and that of each app that declares its views, so a
+    /// new member or a changed plan shows without an agent running.
+    fn watch_manifests(&mut self) {
+        if !self.supported {
+            return;
         }
+        let mut roots: Vec<PathBuf> = self
+            .projects
+            .store
+            .records
+            .iter()
+            .map(|r| r.manifest.clone())
+            .collect();
+        for d in self.projects.slots.iter().filter_map(|s| s.current.as_ref()) {
+            roots.extend(d.apps.iter().map(|a| a.manifest.clone()));
+        }
+        roots.sort();
+        roots.dedup();
+        if roots == self.watched_manifests {
+            return;
+        }
+        match &self.manifest_watcher {
+            Some((watcher, _)) => watcher.set_roots(roots.clone()),
+            None => {
+                self.manifest_watcher = Some(crate::workbench::watch::Watcher::start_waking(
+                    roots.clone(),
+                    crate::workbench::watch::DEBOUNCE,
+                    self.projects.wake.clone(),
+                ));
+            }
+        }
+        self.watched_manifests = roots;
     }
 
     /// Returns the core while it runs the selected app, which is what the strip, rail and keys
     /// act on.
     fn live_core(&mut self) -> Option<&mut Core> {
-        if self.opened.is_none() || self.parked {
+        // A view that only runs for its picture is not the user's to pause or rebuild.
+        if self.opened.is_none() || self.parked || self.canvas.selected.is_none() {
             return None;
         }
         self.core.as_mut()
@@ -713,6 +747,11 @@ impl Workbench {
     /// Returns whether the core runs the selected app.
     pub(super) fn has_live_core(&self) -> bool {
         self.core.is_some() && self.opened.is_some() && !self.parked
+    }
+
+    /// Returns whether what runs is the selected app, rather than a view run for its picture.
+    pub(super) fn selected_is_live(&self) -> bool {
+        self.has_live_core() && self.canvas.selected.is_some()
     }
 
     /// Returns everything the UI reads from the core, or an idle view while no app is active.
@@ -890,8 +929,15 @@ impl Workbench {
         let Some(old_key) = self.opened.clone() else {
             return;
         };
+        // The picture of a view stands for it while it is not running, so keep only one that is
+        // drawn at its size, and save only one that shows its present code.
+        let sized = |f: &Arc<RgbaFrame>| {
+            old_key.view.is_none()
+                || !self.has_held_picture(&old_key)
+                || self.open_viewport().is_none_or(|(w, h, _)| (f.width, f.height) == (w, h))
+        };
         let frame = surface::current()
-            .filter(|_| self.has_live_core())
+            .filter(|f| self.has_live_core() && sized(f))
             .or_else(|| {
                 self.high_res_frames
                     .get(&old_key)
@@ -900,13 +946,16 @@ impl Workbench {
         if let Some(frame) = frame {
             self.update_overview_thumb(old_key.clone(), &frame);
             self.insert_high_res(old_key.clone(), Arc::clone(&frame));
-            agent::spawn_cache_frame(self.cfg.cache_dir.clone(), old_key, frame);
+            if !self.is_stale(&old_key) {
+                agent::spawn_cache_frame(self.cfg.cache_dir.clone(), old_key, frame);
+            }
         }
     }
 
     /// Selects `key` as the only selected app, optionally bringing its frame into view.
     pub(super) fn select_app(&mut self, key: AppKey, bring_into_view: bool) {
         self.chat.preview_requested = false;
+        self.show_canvas_of(&key);
         let already_only = self.canvas.selected.as_ref() == Some(&key)
             && self.canvas.selection_keys() == [key.clone()];
         if !already_only {
@@ -933,7 +982,7 @@ impl Workbench {
     pub(super) fn click_select_frame(&mut self, key: AppKey, additive: bool) {
         self.canvas.normalize_selection();
         let previous = self.canvas.selected.clone();
-        if additive {
+        if additive && !self.is_one_view() {
             self.canvas.toggle_selection(key);
         } else if self.canvas.is_in_selection(&key) {
             self.canvas.set_primary(key);
@@ -949,7 +998,9 @@ impl Workbench {
 
     /// Clears the canvas selection and parks the live frame on the next poll.
     pub(super) fn clear_canvas_selection(&mut self) {
-        if self.canvas.selected.is_none() && self.canvas.selection.is_empty() {
+        if self.is_one_view()
+            || (self.canvas.selected.is_none() && self.canvas.selection.is_empty())
+        {
             return;
         }
         self.capture_open_frame_for_hold();
@@ -1021,32 +1072,43 @@ impl Workbench {
         // 1. Check if a pending new app request can pair a new package.
         if let Some(ws) = self.ghost.as_ref().map(|g| g.workspace.clone()) {
             let paired = self.projects.discovery_for_workspace(&ws).and_then(|d| {
-                let existing = &self.ghost.as_ref()?.existing_packages;
-                canvas::pair_new_package(&d.targets, existing).map(|t| {
-                    (
-                        AppKey::new(&d.workspace_root, &t.package),
-                        matches!(t.tier, crate::workbench::project::Tier::Sandbox { .. }),
-                    )
-                })
+                let ghost = self.ghost.as_ref()?;
+                let package = canvas::pair_new_package(d, &ghost.existing_packages)?;
+                Some((
+                    ghost.canvas.clone(),
+                    ghost.pos,
+                    AppKey::new(&d.workspace_root, package),
+                    d.app(package).is_some(),
+                ))
             });
-            if let Some((new_key, _is_sandbox)) = paired {
-                let pos = self.ghost.as_ref().map(|g| g.pos).unwrap_or((48.0, 48.0));
-                // Keep the creation conversation on its new package, and free the
-                // workspace slot so the next app gets its own independent thread.
-                if let Some(ghost) = self.ghost.take() {
-                    self.agents.controllers.remove(&(ghost.workspace,"Workbench".to_owned()));
-                    self.agents.controllers.insert((new_key.workspace.clone(),format!("{} (Workbench)",new_key.package)),ghost.controller);
+            if let Some((id, pos, key, declares_views)) = paired {
+                self.ghost = None;
+                self.bind_app(&id, &key.workspace, &key.package);
+                if !declares_views {
+                    let preset = Preset::for_target(self.canvas.app(&id).and_then(|a| a.release_target));
+                    // One whole view: it takes the placeholder's place and runs at once.
+                    self.canvas
+                        .place_frame_at(&key, pos.0, pos.1, preset, 1.0);
+                    let setup = self
+                        .canvas
+                        .app(&id)
+                        .map(|a| (a.design_system.clone(), a.release_target));
+                    if let (Some(frame), Some((design, release))) =
+                        (self.canvas.frame_mut(&key), setup)
+                    {
+                        frame.design_system = design;
+                        frame.release_target = release;
+                    }
+                    if self.current_canvas() == Some(id.as_str()) {
+                        self.select_app(key, true);
+                    } else if let Some(app) = self.canvas.app_mut(&id) {
+                        app.scene.selected = Some(key);
+                    }
                 }
-                self.canvas
-                    .place_frame_at(&new_key, pos.0, pos.1, Preset::for_target(self.chat.release), 1.0);
-                if let Some(frame) = self.canvas.frame_mut(&new_key) {
-                    frame.design_system = Some(self.chat.design_id().to_owned());
-                    frame.release_target = self.chat.release;
-                }
-                self.select_app(new_key, true);
                 self.save_canvas_now();
             }
         }
+        let mut added_any = self.sync_app_canvases();
 
         // 2. Ensure every hostable target has a persisted canvas position and load cached thumbs.
         let targets: Vec<(usize, AppKey, bool)> = self
@@ -1056,13 +1118,12 @@ impl Workbench {
             .map(|(i, d, t)| {
                 (
                     i,
-                    AppKey::new(&d.workspace_root, &t.package),
+                    AppKey::of(&d.workspace_root, t),
                     matches!(t.tier, crate::workbench::project::Tier::Sandbox { .. }),
                 )
             })
             .collect();
 
-        let mut added_any = false;
         let studio = self.projects.studio.as_deref().and_then(Path::parent);
         let atlas = self.projects.atlas.as_deref();
         let batches: std::collections::BTreeSet<_> = targets
@@ -1103,7 +1164,7 @@ impl Workbench {
         let mut to_load: Vec<AppKey> = Vec::new();
         for (proj_idx, key, is_sandbox) in &targets {
             if let Ok(mut bus) = self.node_bus.lock() {
-                let node = bus.register_node(&key.package);
+                let node = bus.register_node(&key.slug());
                 bus.join_topic(&node, "workbench/canvas");
             }
             if self.canvas.frame(key).is_none() {
@@ -1135,6 +1196,7 @@ impl Workbench {
             if !self.overview_thumbs.contains_key(key)
                 && self.cached_loads_started.insert(key.clone())
             {
+                self.cached_loads_pending.insert(key.clone());
                 to_load.push(key.clone());
             }
         }
@@ -1143,12 +1205,30 @@ impl Workbench {
             let cache_dir = self.cfg.cache_dir.clone();
             let fieldbook = self.cfg.data_dir.join("fieldbook");
             let batches: Vec<_> = batches.into_iter().map(Path::to_owned).collect();
+            let sources: Vec<(AppKey, PathBuf)> = to_load
+                .iter()
+                .filter(|key| key.view.is_some())
+                .filter_map(|key| {
+                    let (_, _, target) = self.projects.find_target(key)?;
+                    Some((key.clone(), target.manifest.parent()?.to_owned()))
+                })
+                .collect();
             let tx = self.thumb_tx.clone();
             let wake = self.projects.wake.clone();
             let _ = std::thread::Builder::new()
                 .name("btv-wb-thumb-load".into())
                 .spawn(move || {
                     for key in to_load {
+                        // The code of a view may have changed while the Workbench was closed.
+                        let picture = canvas::frame_thumb_qoi_path(&cache_dir, &key);
+                        let source = sources.iter().find(|(k, _)| *k == key);
+                        if source.is_some_and(|(_, dir)| apps::predates_source(&picture, dir)) {
+                            if tx.send((key, None)).is_err() {
+                                break;
+                            }
+                            wake.signal();
+                            continue;
+                        }
                         let picture = canvas::load_cached_thumb(&cache_dir, &key).or_else(|| {
                             // A real snapshot takes precedence once the app has run.
                             if key.workspace.parent() == Some(fieldbook.as_path()) {
@@ -1157,12 +1237,10 @@ impl Workbench {
                             let root = batches.iter().find(|ws| **ws == key.workspace)?;
                             canvas::read_png_frame(&root.join(&key.package).join("preview.png"))
                         });
-                        if let Some(frame) = picture {
-                            if tx.send((key, Arc::new(frame))).is_err() {
-                                break;
-                            }
-                            wake.signal();
+                        if tx.send((key, picture.map(Arc::new))).is_err() {
+                            break;
                         }
+                        wake.signal();
                     }
                 });
         }
@@ -1176,8 +1254,9 @@ impl Workbench {
                     .find(|t| package.as_deref() == Some(t.package.as_str()))
                     .or_else(|| d.targets.first())
                 {
-                    let key = AppKey::new(&d.workspace_root, &t.package);
+                    let key = AppKey::of(&d.workspace_root, t);
                     self.pending_select_workspace = None;
+                    self.show_canvas_of(&key);
                     self.canvas.restore_to_canvas(&key);
                     // A search result should open at a readable size even on a busy canvas.
                     if package.is_some() {
@@ -1190,8 +1269,21 @@ impl Workbench {
                                 .fit_all(&[rect], viewport, canvas::FIT_MARGIN);
                         }
                     }
-                    self.select_app(key, true);
+                    if key.view.is_none() {
+                        self.select_app(key, true);
+                    } else {
+                        // An app with views opens as a whole, not on whichever comes first.
+                        self.fit_views();
+                    }
                     added_any = true;
+                } else if let Some(app) = d
+                    .apps
+                    .first()
+                    .and_then(|a| self.canvas.app_of(&d.workspace_root, &a.package))
+                {
+                    let id = app.id.clone();
+                    self.pending_select_workspace = None;
+                    self.show_canvas(Some(&id));
                 }
             }
         }
@@ -1204,15 +1296,19 @@ impl Workbench {
                 && (self.projects.find_target(sel).is_some()
                     || self.projects.pending_name().is_some())
         });
+        // An app that declares its views starts, and stays, on the whole app until one is picked.
+        let whole_app = self.current_plan().is_some() || self.shown_ghost().is_some();
         let first_open = !self.canvas.loaded_from_disk && self.needs_initial_fit;
         if !selected_valid
             && allow_autoselect
-            && self.ghost.is_none()
+            && !whole_app
             && (first_open || self.canvas.selected.is_some())
         {
             let first_visible = targets
                 .iter()
-                .find(|(_, k, _)| !self.canvas.is_removed(k))
+                .find(|(_, k, _)| {
+                    !self.canvas.is_removed(k) && self.canvas.shows(&k.workspace, &k.package)
+                })
                 .map(|(_, k, _)| k.clone());
             if let Some(first) = first_visible {
                 self.canvas.select_only(first);
@@ -1257,16 +1353,9 @@ impl Workbench {
         if !self.supported {
             return false;
         }
-        let runnable = self
-            .canvas
-            .selected
-            .as_ref()
-            .filter(|k| !self.canvas.is_removed(k))
-            .and_then(|k| {
-                self.projects
-                    .find_target(k)
-                    .map(|(_, d, t)| (k.clone(), d, t))
-            });
+        let wanted = self.wanted_frame();
+        let runnable = wanted
+            .and_then(|k| self.projects.find_target(&k).map(|(_, d, t)| (k.clone(), d, t)));
         let Some((key, d, t)) = runnable else {
             return self.set_parked(true);
         };
@@ -1446,6 +1535,7 @@ impl Workbench {
                             if !d.targets.is_empty() && !d.ok_has_host {
                                 self.flash(format!("{name}'s gedk copy predates module hosting."));
                             } else if d.targets.is_empty()
+                                && d.apps.is_empty()
                                 && self
                                     .ghost
                                     .as_ref()
@@ -1458,13 +1548,17 @@ impl Workbench {
                 }
             }
             self.sync_discovered_frames(true);
+            self.watch_manifests();
             self.slow_dirty = true;
         }
 
         // Drain loaded Tier 1 overview thumbnails.
         while let Ok((key, frame)) = self.thumb_rx.try_recv() {
-            self.overview_thumbs.entry(key).or_insert(frame);
-            redraw = true;
+            self.cached_loads_pending.remove(&key);
+            if let Some(frame) = frame {
+                self.overview_thumbs.entry(key).or_insert(frame);
+                redraw = true;
+            }
         }
         // Drain demand-loaded Tier 2 full-res frames.
         while let Ok((key, loaded)) = self.high_res_rx.try_recv() {
@@ -1477,15 +1571,23 @@ impl Workbench {
             }
         }
 
+        self.resume_build(cx);
         if self.poll_ghost(now, cx.app()) {
             self.slow_dirty = true;
             redraw = true;
         }
+        if self.follow_runs(now, cx.app()) {
+            self.slow_dirty = true;
+            redraw = true;
+        }
+        self.sync_chat(cx);
 
         // If a test or synchronous mutation populated projects without going through poll(),
         // ensure frames are materialized.
         if !self.projects.all_hostable_targets().is_empty()
             && self.visible_frames().is_empty()
+            && self.canvas.current_app().is_none()
+            && self.canvas.apps.is_empty()
             && self.canvas.removed.is_empty()
         {
             self.sync_discovered_frames(true);
@@ -1529,13 +1631,13 @@ impl Workbench {
                 self.canvas.restore_to_canvas(&target_key);
                 self.select_app(target_key.clone(), true);
                 let _ = self.sync_open();
-                self.flash_calm(format!("BEAM nav: {from_node} -> {}", target_key.package));
+                self.flash_calm(format!("BEAM nav: {from_node} -> {}", target_key.slug()));
                 redraw = true;
             }
         }
 
         let parked = self.parked;
-        let selected_vp = self.selected_viewport();
+        let selected_vp = self.open_viewport();
 
         let mut published_frame: Option<Arc<RgbaFrame>> = None;
         if let Some(core) = self.core.as_mut() {
@@ -1595,13 +1697,13 @@ impl Workbench {
                         RunState::Stopped { .. } => NodeStatus::Crashed,
                         RunState::Empty => NodeStatus::Reloading,
                     };
-                    let node = node_bus::node_name(&key.package);
+                    let node = node_bus::node_name(&key.slug());
                     if self.last_bus_run.as_ref() != Some(&(node.clone(), status)) {
                         self.last_bus_run = Some((node.clone(), status));
                         if let Ok(mut bus) = self.node_bus.lock() {
                             match status {
                                 NodeStatus::Online => {
-                                    bus.register_node(&key.package);
+                                    bus.register_node(&key.slug());
                                     bus.join_topic(&node, "workbench/canvas");
                                     let payload = format!(
                                         "status=running build={}",
@@ -1636,17 +1738,18 @@ impl Workbench {
         }
 
         if let (Some(key), Some(dims)) = (self.opened.clone(), self.view().session.module.as_ref().and_then(|m| m.app_size)) {
-            if let Some(frame) = self.canvas.frame_mut(&key) {
-                let resolved = frame.preset.resolve(dims);
-                if frame.preset != resolved {
-                    frame.preset = resolved;
+            if let Some(preset) = self.canvas.frame(&key).map(|f| f.preset) {
+                let resolved = preset.resolve(dims);
+                if preset != resolved {
+                    self.resize_views(&key, preset, resolved);
                     self.save_canvas_now();
                     self.slow_dirty = true;
                     redraw = true;
                 }
             }
         }
-        if let Some(frame) = published_frame {
+        // While a picture is taken, `poll_capture` keeps the one frame that is worth showing.
+        if let Some(frame) = published_frame.filter(|_| !self.capturing()) {
             if let Some(key) = self.opened.clone() {
                 let first_save = self.frame_saved_once.insert(key.clone());
                 let size_changed = self.high_res_frames.get(&key).is_some_and(|(_, prev)| {
@@ -1657,10 +1760,16 @@ impl Workbench {
                     self.update_overview_thumb(key.clone(), &frame);
                 }
                 self.insert_high_res(key.clone(), Arc::clone(&frame));
+                self.note_live_frame(&key);
                 if save_now {
                     agent::spawn_cache_frame(self.cfg.cache_dir.clone(), key, frame);
                 }
             }
+        }
+
+        if self.poll_capture(now) {
+            self.slow_dirty = true;
+            redraw = true;
         }
 
         let due = self
@@ -1690,7 +1799,7 @@ impl Workbench {
         if !self.visible {
             return false;
         }
-        if self.ghost.is_some() {
+        if self.ghost.is_some() || self.runs_pending() {
             return true;
         }
         // Project selection, the frame viewport and module input can all change
@@ -1699,7 +1808,7 @@ impl Workbench {
             self.slow_dirty = true;
             return true;
         }
-        let selected_vp = self.selected_viewport();
+        let selected_vp = self.open_viewport();
         self.core.as_ref().is_some_and(|core| {
             core.needs_poll()
                 || (!self.parked
@@ -1715,6 +1824,7 @@ impl Workbench {
     pub(super) fn pending(&self) -> bool {
         self.pending_shot.is_some()
             || self.ghost.is_some()
+            || self.runs_pending()
             || self.beam.active_count() > 0
             || self.projects.slots.iter().any(|s| s.is_pending())
             || self.core.as_ref().is_some_and(Core::pending)
@@ -1739,15 +1849,16 @@ impl Workbench {
             .as_ref()
             .filter(|g| g.phase == GhostPhase::Building)
             .map(|g| g.last_discover + NEW_APP_POLL);
+        let runs = self.runs_deadline();
         if !self.visible {
-            return [sections, rerun, canvas, ghost].into_iter().flatten().min();
+            return [sections, rerun, canvas, ghost, runs].into_iter().flatten().min();
         }
         let flash = self.flash.as_ref().map(|(_, at, _)| *at + FLASH_FOR);
         let rail = self
             .last_slow_refresh
             .filter(|_| self.slow_dirty)
             .map(|at| at + SLOW_REFRESH);
-        [sections, rerun, canvas, ghost, flash, rail]
+        [sections, rerun, canvas, ghost, runs, flash, rail]
             .into_iter()
             .flatten()
             .min()
@@ -1863,7 +1974,7 @@ impl Workbench {
             self.rail.expanded = false;
             return true;
         }
-        if self.chat.previewing() && self.ghost.is_none() && !self.visible_frame_refs().is_empty() {
+        if self.chat.previewing() && self.shown_ghost().is_none() && !self.visible_frame_refs().is_empty() {
             self.chat.preview_requested = false;
             return true;
         }
@@ -1953,6 +2064,7 @@ impl Workbench {
                 let (lw, lh) = f.preset.fixed_dims();
                 serde_json::json!({
                     "package": f.package,
+                    "view": f.view,
                     "selected": self.canvas.is_in_selection(&f.key()),
                     "primary": self.canvas.selected.as_ref() == Some(&f.key()),
                     "preset": f.preset.label(),
@@ -2004,6 +2116,9 @@ impl Workbench {
                 .into_iter()
                 .map(|k| k.package)
                 .collect::<Vec<_>>(),
+            "selected_view": self.canvas.selected.as_ref().and_then(|k| k.view.clone()),
+            "canvas": self.current_canvas(),
+            "capturing": self.capturing(),
             "opened": self.opened.as_ref().map(|k| k.package.clone()),
             "notice": view.notice.map(|n| n.to_string()),
             "build_running": view.build.running,
@@ -2137,24 +2252,12 @@ impl Workbench {
 
     /// Prepare a pending frame only after the chat's explicit build action.
     fn prepare_build(&mut self, cx: &mut Context<Self>) -> Option<Entity<FixHereController>> {
-        if !self.supported || self.ghost.is_some() {
+        if !self.supported || self.planning_an_app() {
             return None;
         }
-        let vp = self.canvas_viewport();
-        let view_center = self
-            .canvas
-            .camera
-            .screen_to_canvas((vp.0 * 0.5, vp.1 * 0.5));
-        let existing: Vec<_> = self
-            .visible_frames()
-            .iter()
-            .map(canvas::FrameRecord::canvas_rect)
-            .collect();
-        let pos = canvas::nearest_free_spot(
-            &existing,
-            view_center,
-            canvas::frame_canvas_size(Preset::for_target(self.chat.release)),
-        );
+        self.discard_build();
+        // A new app always starts on an empty canvas, so its first view has the first slot.
+        let pos = canvas::view_slot(0, 1, Preset::for_target(self.chat.release));
         self.menu = None;
         self.context_menu = None;
 
@@ -2184,18 +2287,21 @@ impl Workbench {
         let mut existing_packages: HashSet<String> =
             template::existing_member_dirs(&ws).into_iter().collect();
         if let Some(d) = self.projects.discovery_for_workspace(&ws) {
-            for t in &d.targets {
-                existing_packages.insert(t.package.clone());
-            }
+            existing_packages.extend(d.targets.iter().map(|t| t.package.clone()));
+            existing_packages.extend(d.apps.iter().map(|a| a.package.clone()));
         }
 
-        let ok_dir = gedk::default_gedk_source_dir();
-        let controller = self.agents.controller_for_workspace(
-            ws.clone(),
-            "Workbench".to_owned(),
-            ok_dir,
-            cx.app_mut(),
-        );
+        self.new_app_canvas();
+        let id = self.current_canvas()?.to_owned();
+        let (design, release) = (self.chat.design_id().to_owned(), self.chat.release);
+        if let Some(app) = self.canvas.app_mut(&id) {
+            app.workspace = Some(ws.clone());
+            app.design_system = Some(design);
+            app.release_target = release;
+            app.existing = existing_packages.iter().cloned().collect();
+            app.existing.sort();
+        }
+        let controller = self.canvas_controller(&id, &ws, cx);
 
         let mut target = agent::new_app_target_with_rails(&ws, pos, &self.rails);
         chat::apply_design(&mut target, self.chat.design_id());
@@ -2204,11 +2310,9 @@ impl Workbench {
             c.reset_thread(cx);
             c.prepare_target(target, FixHereScope::App, cx);
         });
-        self.clear_canvas_selection();
-        self.needs_initial_fit = false;
-        self.resize_zoom = None;
-        self.canvas.camera = self.pending_frame_camera(pos, vp);
+        self.chat.canvas = Some(id.clone());
         self.ghost = Some(PendingBuild {
+            canvas: id,
             workspace: ws,
             pos,
             existing_packages,
@@ -2218,24 +2322,9 @@ impl Workbench {
             phase_locked_for_test: false,
             controller: controller.clone(),
         });
+        self.fit_views();
         self.slow_dirty = true;
         Some(controller)
-    }
-
-    fn pending_frame_camera(&self, pos: (f32, f32), viewport: (f32, f32)) -> canvas::Camera {
-        let rect = canvas::frame_canvas_rect(pos.0, pos.1, Preset::for_target(self.chat.release));
-        let mut camera = canvas::Camera::default();
-        camera.fit_all(&[rect], viewport, canvas::FIT_MARGIN);
-        camera
-    }
-
-    fn dismiss_pending_frame(&mut self) {
-        if let Some(ghost) = self.ghost.take() {
-            // Return to the overview unless the user has navigated elsewhere.
-            if self.canvas.camera == self.pending_frame_camera(ghost.pos, self.canvas_viewport()) {
-                self.fit_all();
-            }
-        }
     }
 
     /// The canvas reports its actual size after layout, including any dock or strip changes.
@@ -2249,11 +2338,8 @@ impl Workbench {
         let Some(old) = self.last_pane.replace(pane) else {
             return; // First layout belongs to initial fit.
         };
-        if let Some(ghost) = &self.ghost {
-            if self.canvas.camera == self.pending_frame_camera(ghost.pos, old) {
-                self.canvas.camera = self.pending_frame_camera(ghost.pos, pane);
-                return;
-            }
+        if self.refit_views() {
+            return;
         }
         let Some(frame) = self
             .canvas
@@ -2300,8 +2386,9 @@ impl Workbench {
         }
     }
 
-    fn selected_viewport(&self) -> Option<(u32, u32, f32)> {
-        let frame = self.canvas.frame(self.canvas.selected.as_ref()?)?;
+    /// Returns the size the core renders at: that of the frame it has open.
+    fn open_viewport(&self) -> Option<(u32, u32, f32)> {
+        let frame = self.canvas.frame(self.opened.as_ref()?)?;
         Some(preview::frame_viewport(
             frame.preset,
             frame.preview_scale(self.display_scale),
@@ -2341,12 +2428,16 @@ impl Workbench {
         }
         self.needs_initial_fit = false;
         let vp = self.canvas_viewport();
-        let rects: Vec<_> = self
-            .visible_frames()
-            .iter()
-            .map(canvas::FrameRecord::canvas_rect)
-            .collect();
-        self.canvas.camera.fit_all(&rects, vp, canvas::FIT_MARGIN);
+        if self.current_canvas().is_some() {
+            self.fit_views();
+        } else {
+            let rects: Vec<_> = self
+                .visible_frames()
+                .iter()
+                .map(canvas::FrameRecord::canvas_rect)
+                .collect();
+            self.canvas.camera.fit_all(&rects, vp, canvas::FIT_MARGIN);
+        }
         self.save_canvas_now();
     }
 
@@ -2546,19 +2637,39 @@ impl Workbench {
         Some((d.clone(), t.clone()))
     }
 
+    /// Returns the conversation about `key`: its app's own when it has a canvas, so a question
+    /// about a view joins the rest, else one for the package.
+    fn controller_for_key(
+        &mut self,
+        key: &AppKey,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<FixHereController>> {
+        let app = self
+            .canvas
+            .app_of(&key.workspace, &key.package)
+            .map(|a| a.id.clone());
+        if let Some(id) = app {
+            return Some(self.canvas_controller(&id, &key.workspace, cx));
+        }
+        let (_, d, t) = self.projects.find_target(key)?;
+        Some(self.agents.controller_for(d, t, cx.app_mut()))
+    }
+
+    /// Shows the conversation of the frame selected on the shared canvas. An app canvas has one
+    /// conversation, which [`Self::sync_chat`] shows.
     fn sync_app_chat(&mut self, cx: &mut Context<Self>) {
-        if self.ghost.is_some() || !self.chat.open ||
+        if self.current_canvas().is_some() || !self.chat.open ||
             matches!(self.chat.step, chat::Step::Design | chat::Step::Brief | chat::Step::Review) { return; }
         let Some(key) = self.canvas.selected.clone() else {return};
         if self.chat.bound.as_ref() == Some(&key) { return; }
-        let Some((_,d,t)) = self.projects.find_target(&key) else {return};
-        let controller = self.agents.controller_for(d,t,cx.app_mut());
+        let Some(manifest) = self.projects.find_target(&key).map(|(_,_,t)| t.manifest.clone()) else {return};
+        let Some(controller) = self.controller_for_key(&key,cx) else {return};
         let current = controller.read(cx).active_target();
         if current.name.is_none() || current.name.as_deref() == Some(agent::NEW_APP_LABEL) {
             let mut target = FixHereTarget {
                 name: Some(key.package.clone()),
                 ancestors: vec!["Workbench".into(),key.package.clone()],
-                app_context: vec![("Crate".into(),format!("{} ({})",key.package,t.manifest.display()))],
+                app_context: vec![("Crate".into(),format!("{} ({})",key.package,manifest.display()))],
                 ..Default::default()
             };
             if let Some(frame) = self.canvas.frame(&key) {
@@ -2629,7 +2740,7 @@ impl Workbench {
             ];
             agent::append_rails_context_rows(&self.rails, &mut app_context, &[]);
             FixHereTarget {
-                name: Some(format!("{} preview", t.package)),
+                name: Some(format!("{} preview", self.title_of(key))),
                 description: Some("Held frame on the Workbench canvas.".to_owned()),
                 pointer: point(px(at.0), px(at.1)),
                 viewport,
@@ -2649,7 +2760,14 @@ impl Workbench {
         if let Some(hit) = pick.as_ref().and_then(|p| p.hit.as_ref()) {
             agent::refine_hit(&mut target, hit);
         }
-        let controller = self.agents.controller_for(&d, &t, cx.app_mut());
+        if self.canvas.app_of(&key.workspace, &key.package).is_some() {
+            // The answer to a question about a view is about that view.
+            self.select_app(key.clone(), false);
+            self.sync_chat(cx);
+        }
+        let Some(controller) = self.controller_for_key(key, cx) else {
+            return;
+        };
         let revision = controller.update(cx, |c, cx| {
             c.prepare_target(target, FixHereScope::App, cx);
             c.target_revision()
@@ -2747,7 +2865,14 @@ impl Workbench {
         let Some(diag) = self.view().diagnostics.get(i).cloned() else {
             return;
         };
-        let controller = self.agents.controller_for(&d, &t, cx.app_mut());
+        let Some(controller) = self
+            .canvas
+            .selected
+            .clone()
+            .and_then(|key| self.controller_for_key(&key, cx))
+        else {
+            return;
+        };
         let ok_dir = t.ok_dir.as_deref().or(d.ok_dir.as_deref()).filter(|_| controller.read(cx).developer_scope_enabled());
         let (mut target, scope) = agent::diagnostic_target(&diag, ok_dir);
         if scope == FixHereScope::App {
@@ -2757,15 +2882,22 @@ impl Workbench {
     }
 
     pub(super) fn ask_about_build(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((d, t)) = self.selected_discovery_and_target() else {
+        if self.selected_discovery_and_target().is_none() {
             self.flash("Select an app whose project has loaded, then ask again.");
             return;
-        };
+        }
         let view = self.view();
         let mut target = agent::build_target(&view, rail::ask_all_text(view.diagnostics));
         self.apply_selected_setup(&mut target);
         agent::append_rails_context_rows(&self.rails, &mut target.app_context, view.diagnostics);
-        let controller = self.agents.controller_for(&d, &t, cx.app_mut());
+        let Some(controller) = self
+            .canvas
+            .selected
+            .clone()
+            .and_then(|key| self.controller_for_key(&key, cx))
+        else {
+            return;
+        };
         self.open_with_prompt(
             controller,
             target,
@@ -2782,7 +2914,7 @@ impl Workbench {
             .canvas
             .selected
             .as_ref()
-            .map(|k| node_bus::node_name(&k.package));
+            .map(|k| node_bus::node_name(&k.slug()));
         self.node_bus
             .lock()
             .map(|bus| bus.snapshot(active.as_deref()))
@@ -2821,12 +2953,13 @@ impl Workbench {
             crate::workbench::project::Tier::Adapter { root } => {
                 template::ExportEntry::AdapterRoot(root.clone())
             }
-            crate::workbench::project::Tier::Module => {
+            crate::workbench::project::Tier::Module
+            | crate::workbench::project::Tier::View { .. } => {
                 if crate::workbench::project::has_sandbox_entry(&sandbox_dir.join("src/lib.rs")) {
                     template::ExportEntry::SandboxCreateApp
                 } else {
                     return Err(format!(
-                        "{} is a cdylib HostView module; export pub fn create_app(app: &mut App) or [package.metadata.workbench] root to build a standalone BEAM/Nerves Port.",
+                        "{} is a HostView module; export pub fn create_app(app: &mut App) or [package.metadata.workbench] root to build a standalone BEAM/Nerves Port.",
                         t.package
                     ));
                 }
@@ -2953,7 +3086,7 @@ impl Workbench {
     pub(super) fn broadcast_mesh_ping(&mut self, key: Option<&AppKey>) {
         let sender = key
             .or(self.canvas.selected.as_ref())
-            .map(|k| node_bus::node_name(&k.package))
+            .map(|k| node_bus::node_name(&k.slug()))
             .unwrap_or_else(|| "desk@workbench".to_owned());
         let payload = format!("ping from {sender}");
         let delivered = if let Ok(mut bus) = self.node_bus.lock() {
@@ -2985,8 +3118,8 @@ impl Workbench {
                 continue;
             };
             for t in &d.targets {
-                if t.package == target_pkg {
-                    let key = AppKey::new(&d.workspace_root, &t.package);
+                if t.slug() == target_pkg {
+                    let key = AppKey::of(&d.workspace_root, t);
                     if current_ws.as_deref() == Some(d.workspace_root.as_path()) {
                         return Some(key);
                     }
@@ -3059,7 +3192,7 @@ impl Workbench {
                 if let Some(ws) = ws {
                     if let Some(d) = self.projects.discovery_for_workspace(&ws) {
                         if let Some(t) = d.targets.first() {
-                            let key = AppKey::new(&d.workspace_root, &t.package);
+                            let key = AppKey::of(&d.workspace_root, t);
                             self.canvas.restore_to_canvas(&key);
                             self.select_app(key, true);
                         }
@@ -3246,7 +3379,10 @@ impl Workbench {
         let mut on_canvas = Vec::new();
         let mut off_canvas = Vec::new();
         for (_, d, t) in targets {
-            let key = AppKey::new(&d.workspace_root, &t.package);
+            let key = AppKey::of(&d.workspace_root, t);
+            if !self.canvas.shows(&key.workspace, &key.package) {
+                continue;
+            }
             let adapter = matches!(
                 t.tier,
                 crate::workbench::project::Tier::Adapter { .. }
@@ -3264,12 +3400,46 @@ impl Workbench {
             .unhostable_summary()
             .map(|line| (line, projects::UNHOSTABLE_TIP.to_owned()));
 
+        // Each app that has a canvas, and the shared one once there is another to switch from.
+        let mut canvases: Vec<(Option<String>, String, String)> = self
+            .canvas
+            .apps
+            .iter()
+            .filter(|a| !a.is_blank())
+            .map(|a| {
+                let detail = match (self.plan_of(a), &a.package) {
+                    (Some(plan), _) if plan.views.len() != 1 => {
+                        format!("{} views", plan.views.len())
+                    }
+                    (_, Some(_)) => "1 view".to_owned(),
+                    (_, None) => "Planning".to_owned(),
+                };
+                (Some(a.id.clone()), a.name.clone(), detail)
+            })
+            .collect();
+        if self.canvas.current_app().is_some() || !canvases.is_empty() {
+            canvases.push((
+                None,
+                SHARED_CANVAS.to_owned(),
+                "Imported and earlier apps".to_owned(),
+            ));
+        }
+        let current = self.current_canvas();
+        let views = self.current_plan().is_some();
+
         // Large app lists (>24 apps, e.g. Studio + Atlas + Fieldbook) use a virtualized
         // uniform_list so opening the Apps menu stays O(visible rows) instead of O(N).
         if on_canvas.len() + off_canvas.len() > 24 {
             enum AppEntry {
+                Canvas {
+                    id: Option<String>,
+                    name: String,
+                    selected: bool,
+                },
+                NewApp,
                 OnCanvas {
                     key: AppKey,
+                    name: String,
                     selected: bool,
                     id: String,
                 },
@@ -3284,9 +3454,18 @@ impl Workbench {
                 },
             }
             let mut entries = Vec::with_capacity(on_canvas.len() + off_canvas.len() + 1);
+            for (id, name, _) in canvases {
+                entries.push(AppEntry::Canvas {
+                    selected: id.as_deref() == current,
+                    id,
+                    name,
+                });
+            }
+            entries.push(AppEntry::NewApp);
             for (i, (key, _)) in on_canvas.into_iter().enumerate() {
                 let is_sel = self.canvas.is_in_selection(&key);
                 entries.push(AppEntry::OnCanvas {
+                    name: self.title_of(&key),
                     key,
                     selected: is_sel,
                     id: format!("workbench-app-{i}"),
@@ -3320,6 +3499,48 @@ impl Workbench {
                     move |range, _, _| {
                         range
                             .map(|idx| match &entries[idx] {
+                                AppEntry::Canvas { id, name, selected } => {
+                                    let (canvas, weak, sel) =
+                                        (id.clone(), weak_wb.clone(), *selected);
+                                    menu_line(
+                                        format!(
+                                            "workbench-canvas-{}",
+                                            id.as_deref().unwrap_or("shared")
+                                        ),
+                                        name.clone(),
+                                        sel,
+                                        row_h,
+                                        p,
+                                        move |_, app| {
+                                            if let Some(wb) = weak.upgrade() {
+                                                app.update_entity(&wb, |this, cx| {
+                                                    this.menu = None;
+                                                    this.show_canvas(canvas.as_deref());
+                                                    cx.notify();
+                                                });
+                                            }
+                                        },
+                                    )
+                                }
+                                AppEntry::NewApp => {
+                                    let weak = weak_wb.clone();
+                                    menu_line(
+                                        "workbench-new-app".to_owned(),
+                                        "New app".to_owned(),
+                                        false,
+                                        row_h,
+                                        p,
+                                        move |win, app| {
+                                            if let Some(wb) = weak.upgrade() {
+                                                app.update_entity(&wb, |this, cx| {
+                                                    this.menu = None;
+                                                    this.start_new_app(win, cx);
+                                                    cx.notify();
+                                                });
+                                            }
+                                        },
+                                    )
+                                }
                                 AppEntry::OffCanvasHeader => div()
                                     .h(px(row_h))
                                     .w_full()
@@ -3329,11 +3550,11 @@ impl Workbench {
                                     .border_t_1()
                                     .border_color(p.border)
                                     .child(css::line(SMALL.bold(), p.ink_muted, "Off the canvas")),
-                                AppEntry::OnCanvas { key, selected, id } => {
+                                AppEntry::OnCanvas { key, name, selected, id } => {
                                     let key_click = key.clone();
                                     let weak = weak_wb.clone();
                                     let sel = *selected;
-                                    css::press(id.clone(), key.package.clone(), move |_, _, app| {
+                                    css::press(id.clone(), name.clone(), move |_, _, app| {
                                         if let Some(wb) = weak.upgrade() {
                                             app.update_entity(&wb, |this, cx| {
                                                 this.menu = None;
@@ -3355,7 +3576,7 @@ impl Workbench {
                                     .child(css::ellipsized(
                                         LABEL,
                                         if sel { p.accent } else { p.ink },
-                                        key.package.clone(),
+                                        name.clone(),
                                     ))
                                 }
                                 AppEntry::Failed { name, id } => {
@@ -3457,22 +3678,43 @@ impl Workbench {
         }
 
         let mut rows: Vec<MenuRow> = Vec::new();
+        let nothing_yet = canvases.is_empty() && on_canvas.is_empty() && off_canvas.is_empty();
+        for (id, name, detail) in canvases {
+            let on = id.as_deref() == current;
+            rows.push(
+                MenuRow::new(
+                    format!("workbench-canvas-{}", id.as_deref().unwrap_or("shared")),
+                    name,
+                    move |this, _, _| this.show_canvas(id.as_deref()),
+                )
+                .selected(on)
+                .detail(Some(detail)),
+            );
+        }
+        rows.push(
+            MenuRow::new("workbench-new-app", "New app", |this, win, cx| {
+                this.start_new_app(win, cx)
+            })
+            .detail(Some("On a canvas of its own".to_owned())),
+        );
         for (i, (key, adapter)) in on_canvas.into_iter().enumerate() {
-            let pkg = key.package.clone();
+            let name = self.title_of(&key);
             let is_sel = self.canvas.is_in_selection(&key);
             let detail = adapter.then(|| projects::ADAPTER_COPY.to_owned());
-            rows.push(
-                MenuRow::new(format!("workbench-app-{i}"), pkg, move |this, _, _| {
-                    this.select_app(key.clone(), true);
-                })
-                .selected(is_sel)
-                .detail(detail),
-            );
+            let mut row = MenuRow::new(format!("workbench-app-{i}"), name, move |this, _, _| {
+                this.select_app(key.clone(), true);
+            })
+            .selected(is_sel)
+            .detail(detail);
+            if i == 0 {
+                row = row.section_before(if views { "Views" } else { "On this canvas" });
+            }
+            rows.push(row);
         }
 
         for (i, (key, _)) in off_canvas.into_iter().enumerate() {
-            let pkg = key.package.clone();
-            let mut row = MenuRow::new(format!("workbench-app-off-{i}"), pkg, move |this, _, _| {
+            let name = self.title_of(&key);
+            let mut row = MenuRow::new(format!("workbench-app-off-{i}"), name, move |this, _, _| {
                 this.restore_frame_to_canvas(key.clone());
             });
             if i == 0 {
@@ -3481,7 +3723,6 @@ impl Workbench {
             rows.push(row);
         }
 
-        let app_rows = rows.len();
         for (i, (name, err)) in self.projects.failures().into_iter().enumerate() {
             let retry_name = name.clone();
             let mut row = MenuRow::new(
@@ -3500,7 +3741,7 @@ impl Workbench {
             rows.push(row);
         }
 
-        if app_rows == 0 {
+        if nothing_yet {
             let label = self.projects.pending_name().map_or_else(
                 || "No apps yet".to_owned(),
                 |name| format!("Reading {name}…"),
@@ -3539,7 +3780,7 @@ impl Workbench {
         } else {status};
         let paused = view.session.paused;
         let running = view.session.active.is_some();
-        let has_selected = self.has_live_core();
+        let has_selected = self.selected_is_live();
         let (preset, scale, auto_scale) = self
             .canvas
             .selected
@@ -3556,6 +3797,14 @@ impl Workbench {
         let menu = self.menu;
         let zoom_pct = format!("{}%", (self.view_camera().zoom * 100.0).round() as i32);
         let vp_w = window.viewport_size().width.0;
+        // The app whose canvas this is, then the view being edited.
+        let app_name = self.canvas.current_app().map(|a| a.name.clone());
+        let editing = self
+            .canvas
+            .selected
+            .as_ref()
+            .filter(|k| k.view.is_some())
+            .map(|k| self.title_of(k));
         let single_row = vp_w >= SINGLE_ROW_WIDTH;
         let strip_h = if has_selected && !single_row {
             2. * STRIP_H
@@ -3563,8 +3812,9 @@ impl Workbench {
             STRIP_H
         };
         let errors = view.build.last.as_ref().filter(|b| !b.ok).map_or(0, |b| b.errors.max(1));
-        let metrics = self.metrics.snapshot(vp_w, running, status.is_some());
-        let strip_model = Rc::new(protocol::StripModel {
+        let mut strip_model = protocol::StripModel {
+            app_name,
+            editing,
             width: vp_w,
             errors,
             single_row,
@@ -3588,12 +3838,15 @@ impl Workbench {
                     },
                 )
             }),
-            metrics,
+            metrics: None,
             has_selected,
             preset_label: preset.label().to_owned(),
             scale_label: scale_label(scale),
             zoom_pct,
-        });
+        };
+        let room = vp_w - strip_view::names_width(&strip_model);
+        strip_model.metrics = self.metrics.snapshot(room, running, strip_model.status.is_some());
+        let strip_model = Rc::new(strip_model);
 
         let run_el = has_selected.then(|| {
             if let Some(run) = self.mount(
@@ -3906,6 +4159,33 @@ impl Workbench {
     }
 }
 
+/// One fixed-height row of the virtualized Apps menu.
+fn menu_line(
+    id: String,
+    label: String,
+    selected: bool,
+    height: f32,
+    p: DeskPalette,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+) -> Div {
+    css::press(id, label.clone(), move |_, win, app| on_click(win, app))
+        .a11y_role(AccessibilityRole::MenuItem)
+        .a11y_selected(selected)
+        .h(px(height))
+        .w_full()
+        .px(px(10.0))
+        .flex()
+        .items_center()
+        .when(selected, |d| d.bg(p.surface_selected))
+        .hover(move |s| s.bg(p.surface_hover))
+        .focus(move |s| s.bg(p.surface_hover))
+        .child(css::ellipsized(
+            LABEL,
+            if selected { p.accent } else { p.ink },
+            label,
+        ))
+}
+
 /// A strip control: a bordered label in the accent, dimmed while it has nothing to act on.
 fn strip_button(
     id: &'static str,
@@ -3943,6 +4223,7 @@ impl Render for Workbench {
         if let Some(welcome) = &self.welcome {
             return welcome.render(self, p, window, cx);
         }
+        self.sync_chat(cx);
         self.sync_app_chat(cx);
         self.apply_sections(window, cx);
         if let Some(input) = self.clear_path_input.take() {
@@ -3956,7 +4237,7 @@ impl Render for Workbench {
                 self.tools_open = false;
             }
         }
-        let live = self.has_live_core();
+        let live = self.selected_is_live();
         if let Some(sections) = &mut self.sections {
             if !live {
                 sections.hide(protocol::RUN);
@@ -3977,10 +4258,11 @@ impl Render for Workbench {
             // A display move may be the last event before the worker goes idle.
             window.request_animation_frame();
         }
+        self.sync_chat(cx);
         self.maybe_run_initial_fit();
         self.adapt_canvas_to_pane();
         let gallery = self.chat.choosing_design()
-            && self.ghost.is_none()
+            && self.shown_ghost().is_none()
             && (self.chat.preview_requested || self.visible_frame_refs().is_empty());
         self.chat.gallery.update(gallery, self.canvas_viewport(), window);
         let strip = self.render_strip(window, cx);
@@ -4235,11 +4517,16 @@ mod tests {
     pub(super) fn open(tag: &str) -> (gedk::testing::TestApp<Workbench>, PathBuf) {
         let data = std::env::temp_dir().join(format!("btv-wb-ui-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
-        let mut cfg = WorkbenchConfig::for_desk(&data);
+        (open_in(&data), data)
+    }
+
+    /// Opens a Workbench on what an earlier one left in `data`.
+    fn open_in(data: &Path) -> gedk::testing::TestApp<Workbench> {
+        let mut cfg = WorkbenchConfig::for_desk(data);
         cfg.cargo = data.join("no-cargo");
         cfg.cache_dir = data.join("cache");
         let default_ws = data.join("ok-modules");
-        let win = gedk::testing::TestApp::open_window(1100., 700., move |cx| {
+        gedk::testing::TestApp::open_window(1100., 700., move |cx| {
             cx.new_entity(move |wcx| {
                 let transport: Arc<dyn AgentTransport> =
                     Arc::new(T3CodeTransport::new(PathBuf::from("t3")));
@@ -4254,8 +4541,7 @@ mod tests {
                 wb.on_enter(wcx);
                 wb
             })
-        });
-        (win, data)
+        })
     }
 
     fn with_project(win: &mut gedk::testing::TestApp<Workbench>, slot: DiscoverySlot) {
@@ -4428,6 +4714,7 @@ mod tests {
                 tier: crate::workbench::project::Tier::Module,
                 ok_dir: Some(PathBuf::from("/ok")),
                 ok_has_host: true,
+                view: None,
             }],
             ..Default::default()
         }
@@ -4666,6 +4953,7 @@ mod tests {
             tier: crate::workbench::project::Tier::Module,
             ok_dir: Some(PathBuf::from("/ok")),
             ok_has_host: true,
+            view: None,
         });
         with_project(&mut win, DiscoverySlot::ready(d));
         win.force_draw();
@@ -4771,18 +5059,18 @@ mod tests {
         win.window_mut().set_viewport_size(size, 2.);
         win.force_draw();
         with_project(&mut win, DiscoverySlot::ready(runnable("alpha")));
-        assert_eq!(win.read_root().selected_viewport(), Some((960, 560, 2.)));
+        assert_eq!(win.read_root().open_viewport(), Some((960, 560, 2.)));
         assert!(win.click_by_name("Choose preview scale"));
         assert!(win.click_by_name("1×"));
-        assert_eq!(win.read_root().selected_viewport(), Some((480, 280, 1.)));
+        assert_eq!(win.read_root().open_viewport(), Some((480, 280, 1.)));
         let saved = CanvasStore::load(&data.join("workbench"));
         assert_eq!(saved.frames[0].preview_scale(2.), 1.);
         assert!(win.click_by_name("Choose preview scale"));
         assert!(win.click_by_name("Auto (2×)"));
-        assert_eq!(win.read_root().selected_viewport(), Some((960, 560, 2.)));
+        assert_eq!(win.read_root().open_viewport(), Some((960, 560, 2.)));
         win.window_mut().set_viewport_size(size, 1.);
         win.force_draw();
-        assert_eq!(win.read_root().selected_viewport(), Some((480, 280, 1.)));
+        assert_eq!(win.read_root().open_viewport(), Some((480, 280, 1.)));
         win.update_root(|wb, _| wb.shutdown());
         let _ = std::fs::remove_dir_all(data);
     }
@@ -5211,6 +5499,522 @@ mod tests {
         let _ = std::fs::remove_dir_all(data);
     }
 
+    /// Records what is sent, and shows the messages and status a test gives it.
+    #[derive(Default)]
+    struct ScopedTransport {
+        sent: Mutex<Vec<String>>,
+        thread: Mutex<gedk::fix_here::AgentThreadSnapshot>,
+        /// Questions put with the agent's own tool, and the labels that answered them.
+        asks: Mutex<Vec<gedk::fix_here::AgentPendingRequest>>,
+        answers: Mutex<Vec<String>>,
+    }
+
+    impl ScopedTransport {
+        fn reply(&self, status: &str, text: &str) {
+            let mut t = self.thread.lock().unwrap();
+            t.status = status.into();
+            t.messages.push(FixHereMessage::agent(text));
+        }
+
+        fn hear(&self, text: &str) {
+            self.sent.lock().unwrap().push(text.to_owned());
+            let mut t = self.thread.lock().unwrap();
+            t.status = "running".into();
+            t.run_count += 1;
+            t.messages.push(FixHereMessage::new(
+                gedk::fix_here::FixHereMessageRole::User,
+                text,
+            ));
+        }
+    }
+
+    impl AgentTransport for ScopedTransport {
+        fn name(&self) -> &str { "Test agent" }
+
+        fn capabilities(&self) -> gedk::fix_here::AgentCapabilities {
+            gedk::fix_here::AgentCapabilities { questions: true, full_transcript: true, ..Default::default() }
+        }
+
+        fn pending_requests(&self, _thread: &str) -> Result<Vec<gedk::fix_here::AgentPendingRequest>, String> {
+            Ok(self.asks.lock().unwrap().clone())
+        }
+
+        fn answer_request(&self, _thread: &str, request: &str, answers: &[(String, Vec<String>)]) -> Result<(), String> {
+            self.asks.lock().unwrap().retain(|r| r.request_id != request);
+            self.answers.lock().unwrap().extend(answers.iter().flat_map(|(_, picks)| picks.clone()));
+            let mut t = self.thread.lock().unwrap();
+            (t.pending_request_count, t.waiting_for_input) = (0, false);
+            Ok(())
+        }
+
+        fn start_thread(&self, req: &gedk::fix_here::AgentStartRequest) -> Result<gedk::fix_here::AgentStartResponse, String> {
+            self.hear(&req.message);
+            Ok(gedk::fix_here::AgentStartResponse {
+                thread_id: "views-thread".into(),
+                status: Some("running".into()),
+                ..Default::default()
+            })
+        }
+
+        fn send_message(&self, thread: &str, message: &str) -> Result<Option<String>, String> {
+            assert_eq!(thread, "views-thread");
+            self.hear(message);
+            Ok(None)
+        }
+
+        fn poll_thread(&self, id: &str) -> Result<gedk::fix_here::AgentThreadSnapshot, String> {
+            let mut t = self.thread.lock().unwrap().clone();
+            t.thread_id = id.into();
+            Ok(t)
+        }
+    }
+
+    /// An app of three views under `ws`, of which the first `built` run.
+    fn three_views(ws: &Path, built: usize) -> crate::workbench::project::Discovery {
+        app_of(ws, 3, built)
+    }
+
+    fn app_of(ws: &Path, count: usize, built: usize) -> crate::workbench::project::Discovery {
+        use crate::workbench::project::{AppPlan, Discovery, Target, Tier, ViewLink, ViewSpec};
+        let dir = ws.join("rehearsal");
+        let views: Vec<ViewSpec> = [("setlist", "Setlist"), ("rehearse", "Rehearse"), ("parts", "Parts")]
+            .iter()
+            .take(count)
+            .enumerate()
+            .map(|(i, (id, title))| ViewSpec {
+                id: (*id).into(),
+                title: (*title).into(),
+                purpose: format!("What {title} is for"),
+                when: "While playing".into(),
+                opens: vec![ViewLink { view: "rehearse".into(), label: "Play".into() }]
+                    .into_iter()
+                    .filter(|_| *id == "setlist")
+                    .collect(),
+                panel: (i < built).then(|| format!("crate::views::{id}::{title}")),
+                ..Default::default()
+            })
+            .collect();
+        Discovery {
+            workspace_root: ws.to_owned(),
+            ok_has_host: true,
+            targets: views
+                .iter()
+                .filter_map(|v| {
+                    Some(Target {
+                        package: "rehearsal".into(),
+                        manifest: dir.join("Cargo.toml"),
+                        lib_name: "rehearsal".into(),
+                        tier: Tier::View { panel: v.panel.clone()? },
+                        ok_dir: Some("/ok".into()),
+                        ok_has_host: true,
+                        view: Some(v.id.clone()),
+                    })
+                })
+                .collect(),
+            apps: vec![AppPlan {
+                package: "rehearsal".into(),
+                manifest: dir.join("Cargo.toml"),
+                title: "Rehearsal player".into(),
+                views,
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// Puts what discovery found in `ws` in place of what was there, as a refresh does.
+    fn discovered(win: &mut gedk::testing::TestApp<Workbench>, d: crate::workbench::project::Discovery) {
+        win.update_root(|wb, cx| {
+            let i = wb.projects.project_index_for_workspace(&d.workspace_root).expect("known project");
+            wb.projects.slots[i] = DiscoverySlot::ready(d);
+            wb.sync_discovered_frames(true);
+            wb.sync_open();
+            cx.notify();
+        });
+        win.force_draw();
+    }
+
+    #[track_caller]
+    fn wait(win: &mut gedk::testing::TestApp<Workbench>, what: &str, done: impl Fn(&gedk::testing::TestApp<Workbench>) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(win) {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+            win.draw();
+        }
+    }
+
+    #[test]
+    fn a_new_app_gets_its_own_canvas_and_selecting_a_view_aims_the_chat() {
+        let (mut win, data) = open("app-views");
+        let ws = data.join("ok-modules");
+        std::fs::create_dir_all(&ws).unwrap();
+        std::fs::write(ws.join("Cargo.toml"), "[workspace]\nresolver = \"2\"\nmembers = []\n").unwrap();
+        let transport = Arc::new(ScopedTransport::default());
+        win.update_root(|wb, _| wb.agents.transport = transport.clone());
+        with_project(&mut win, DiscoverySlot::ready(runnable("alpha")));
+        win.assert_has_node(AccessibilityRole::Region, "alpha frame");
+
+        // Building opens an empty canvas; the app that was there stays on the shared one.
+        for label in ["New app", "Panel layout", "Desktop app", "Choose design", "Write brief"] {
+            assert!(win.click_by_name(label), "{label}");
+            win.force_draw();
+        }
+        win.type_text("Build a rehearsal player");
+        for label in ["Review", "Build app"] {
+            assert!(win.click_by_name(label), "{label}");
+            win.force_draw();
+        }
+        assert!(win.read_root().canvas.current_app().is_some());
+        assert!(win.find_by_name("alpha frame").is_none());
+        win.assert_has_text("Untitled app");
+        wait(&mut win, "the brief", |_| !transport.sent.lock().unwrap().is_empty());
+        assert!(!transport.sent.lock().unwrap()[0].contains("[Editing"), "a brief has no scope");
+
+        // The plan replaces the placeholder with every view before any is built.
+        let ws = ws.canonicalize().unwrap();
+        discovered(&mut win, three_views(&ws, 0));
+        assert!(win.read_root().ghost.is_none());
+        for view in ["Setlist", "Rehearse", "Parts"] {
+            win.assert_has_node(AccessibilityRole::Region, format!("{view} view, planned").as_str());
+        }
+        win.assert_has_text("What Rehearse is for");
+        let place = |win: &gedk::testing::TestApp<Workbench>, view: &str| {
+            let f = win.read_root().canvas.frame(&AppKey::of_view(&ws, "rehearsal", view)).unwrap();
+            (f.x, f.y)
+        };
+        let planned = place(&win, "rehearse");
+        discovered(&mut win, three_views(&ws, 3));
+        assert_eq!(place(&win, "rehearse"), planned, "a view is built where it was planned");
+        let id = win.read_root().canvas.current_app().unwrap().id.clone();
+        assert_eq!(win.read_root().canvas.apps.len(), 1);
+        assert_eq!(win.read_root().canvas.selected, None, "a finished app is not one view");
+        win.assert_has_node(AccessibilityRole::Region, "Editing the whole app");
+        win.assert_has_node(AccessibilityRole::Button, "Change app");
+        assert!(win.find_by_name("Pause the module (F7)").is_none());
+        transport.reply("completed", "Three views are on the canvas.");
+        wait(&mut win, "the reply", |w| w.find_by_name_contains("Three views are").is_some());
+
+        // Clicking a view says so in the chat, and in what is sent.
+        assert!(win.click_by_name("Rehearse view"));
+        win.force_draw();
+        let rehearse = AppKey::of_view(&ws, "rehearsal", "rehearse");
+        assert_eq!(win.read_root().canvas.selected, Some(rehearse.clone()));
+        win.assert_has_node(AccessibilityRole::Region, "Editing Rehearse");
+        win.assert_has_text("Setlist and Parts won’t change.");
+        assert!(win.find_by_name("Describe a change to Rehearse").is_some());
+        discovered(&mut win, three_views(&ws, 3));
+        assert_eq!(win.read_root().canvas.selected, Some(rehearse), "a refresh keeps it");
+        assert!(win.click_by_name("Describe a change to Rehearse"));
+        win.type_text("Make the section larger");
+        assert!(win.click_by_name("Change Rehearse"));
+        wait(&mut win, "the scoped message", |_| transport.sent.lock().unwrap().len() == 2);
+        let sent = transport.sent.lock().unwrap()[1].clone();
+        assert!(sent.starts_with("[Editing view rehearse: Rehearse]\n"), "{sent}");
+        assert!(sent.ends_with("\n\nMake the section larger"), "{sent}");
+        win.assert_has_text("Make the section larger");
+        assert!(win.find_by_name_contains("[Editing view").is_none(), "the tag stands for it");
+
+        // An unmoved click on the empty canvas, or the bar's button, lets go of the view.
+        let canvas = win.find_by_name("Workbench canvas").unwrap().bounds;
+        win.click_at(canvas.origin.x.0 + 6.0, canvas.origin.y.0 + 6.0);
+        win.force_draw();
+        assert_eq!(win.read_root().canvas.selected, None);
+        win.assert_has_node(AccessibilityRole::Region, "Editing the whole app");
+        discovered(&mut win, three_views(&ws, 3));
+        assert_eq!(win.read_root().canvas.selected, None, "a refresh selects nothing");
+        assert!(win.click_by_name("Setlist view"));
+        win.force_draw();
+        assert!(win.click_by_name("Edit the whole app instead"));
+        win.force_draw();
+        assert_eq!(win.read_root().canvas.selected, None);
+
+        // The keyboard sends the same scope as the button.
+        assert!(win.click_by_name("Setlist view"));
+        win.force_draw();
+        assert!(win.click_by_name("Describe a change to Setlist"));
+        win.type_text("Use a warmer accent");
+        win.press_key("enter", Modifiers::CTRL);
+        // It waits for the busy agent, and keeps its scope whatever is selected meanwhile.
+        assert!(win.click_by_name("Edit the whole app instead"));
+        win.force_draw();
+        assert_eq!(transport.sent.lock().unwrap().len(), 2);
+        transport.reply("completed", "The section is larger.");
+        wait(&mut win, "the keyboard message", |_| transport.sent.lock().unwrap().len() == 3);
+        assert!(win.click_by_name("Setlist view"));
+        win.force_draw();
+        assert!(transport.sent.lock().unwrap()[2].starts_with("[Editing view setlist: Setlist]\n"));
+
+        // A change that reaches another view comes back as a choice, and the answer is scoped to it.
+        transport.reply(
+            "completed",
+            "Parts uses it too.\n\nOption: Both views | setlist, parts | They stay alike.\n\
+             Option: Only Setlist | setlist | Parts keeps its colour.",
+        );
+        wait(&mut win, "the choice", |w| w.find_by_name_contains("Both views").is_some());
+        win.assert_has_text("Nothing changes until you choose.");
+        win.assert_has_text("would change too");
+        assert!(win.find_by_name_contains("Option:").is_none());
+        let button = win.find_by_name_contains("Both views").unwrap().center();
+        win.click_at(button.0, button.1);
+        wait(&mut win, "the answer", |_| transport.sent.lock().unwrap().len() == 4);
+        assert!(transport.sent.lock().unwrap()[3]
+            .starts_with("[Editing views setlist, parts: Setlist, Parts]\n"));
+
+        // The strip holds the names and every control, whatever the width.
+        win.update_root(|wb, _| { wb.sync_open(); });
+        for width in [1420., 1240., 1040., 900., 700.] {
+            win.window_mut().set_viewport_size(Size::new(px(width), px(700.)), 1.);
+            win.force_draw();
+            for name in ["Chat", "Apps", "Rebuild now (F5)", "Zoom", "Tools"] {
+                let b = win.find_by_name(name).unwrap_or_else(|| panic!("{name} at {width}")).bounds;
+                assert!(b.origin.x.0 >= 0. && b.origin.x.0 + b.size.width.0 <= width, "{name} at {width}: {b:?}");
+            }
+        }
+
+        // The shared canvas and the app canvas switch without mixing, and survive a restart.
+        win.window_mut().set_viewport_size(Size::new(px(1100.), px(700.)), 1.);
+        win.force_draw();
+        assert!(win.click_by_name("Apps"));
+        win.force_draw();
+        assert!(win.click_by_name("Shared canvas"));
+        win.force_draw();
+        win.assert_has_node(AccessibilityRole::Region, "alpha frame");
+        assert!(win.find_by_name("Setlist view").is_none());
+        win.update_root(|wb, cx| { wb.show_canvas(Some(&id)); cx.notify(); });
+        win.force_draw();
+        win.assert_has_node(AccessibilityRole::Region, "Setlist view");
+        win.assert_has_text("Use a warmer accent");
+        win.update_root(|wb, cx| {
+            wb.follow_runs(Instant::now(), cx.app());
+            wb.shutdown();
+        });
+        let store = CanvasStore::load(&win.read_root().cfg.data_dir);
+        let app = store.current_app().expect("the canvas comes back");
+        assert_eq!((app.name.as_str(), app.thread.as_deref()), ("Rehearsal player", Some("views-thread")));
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    /// A Workbench that shows the canvas of `d`'s app, with a conversation already under way.
+    fn open_app(
+        tag: &str,
+        d: impl Fn(&Path) -> crate::workbench::project::Discovery,
+    ) -> (gedk::testing::TestApp<Workbench>, PathBuf, PathBuf, Arc<ScopedTransport>) {
+        let (mut win, data) = open(tag);
+        std::fs::create_dir_all(data.join("ok-modules")).unwrap();
+        let ws = data.join("ok-modules").canonicalize().unwrap();
+        let transport = Arc::new(ScopedTransport::default());
+        transport.reply("completed", "The views are on the canvas.");
+        win.update_root(|wb, _| wb.agents.transport = transport.clone());
+        with_project(&mut win, DiscoverySlot::ready(d(&ws)));
+        win.update_root(|wb, cx| {
+            let id = wb.canvas.apps[0].id.clone();
+            wb.canvas.app_mut(&id).unwrap().thread = Some("views-thread".into());
+            wb.show_canvas(Some(&id));
+            wb.sync_discovered_frames(true);
+            wb.sync_open();
+            cx.notify();
+        });
+        win.force_draw();
+        wait(&mut win, "the conversation", |w| w.find_by_name_contains("The views are").is_some());
+        (win, data, ws, transport)
+    }
+
+    #[test]
+    fn several_selected_views_are_edited_together() {
+        let (mut win, data, ws, transport) = open_app("two-views", |ws| three_views(ws, 3));
+        assert!(win.click_by_name("Parts view"));
+        win.force_draw();
+        win.assert_has_node(AccessibilityRole::Region, "Editing Parts");
+        // As a click with Shift held does.
+        let setlist = AppKey::of_view(&ws, "rehearsal", "setlist");
+        win.update_root(|wb, cx| { wb.canvas.toggle_selection(setlist); cx.notify(); });
+        win.force_draw();
+        win.assert_has_node(AccessibilityRole::Region, "Editing Setlist and Parts");
+        win.assert_has_text("Rehearse won’t change.");
+        assert!(win.click_by_name("Describe a change to Setlist and Parts"));
+        win.type_text("Match their headings");
+        win.press_key("enter", Modifiers::CTRL);
+        wait(&mut win, "the message", |_| !transport.sent.lock().unwrap().is_empty());
+        let sent = transport.sent.lock().unwrap()[0].clone();
+        assert!(sent.contains("[Editing views setlist, parts: Setlist, Parts]\n"), "{sent}");
+        win.update_root(|wb, _| wb.shutdown());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_new_app_can_be_set_up_while_another_is_planned() {
+        let (mut win, data) = open("two-new-apps");
+        std::fs::create_dir_all(data.join("ok-modules")).unwrap();
+        std::fs::write(data.join("ok-modules/Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
+        win.update_root(|wb, cx| {
+            wb.set_ghost_building_for_test(cx);
+            wb.sync_chat(cx);
+        });
+        win.force_draw();
+        let building = win.read_root().current_canvas().unwrap().to_owned();
+        assert!(win.click_by_name("Apps"));
+        win.force_draw();
+        assert!(win.click_by_name("New app"));
+        win.force_draw();
+        win.assert_has_text("Choose a panel layout");
+        assert!(win.read_root().building_elsewhere(), "the first one goes on");
+        for label in ["Panel layout", "Desktop app", "Choose design", "Write brief"] {
+            assert!(win.click_by_name(label), "{label}");
+            win.force_draw();
+        }
+        win.type_text("Build a tuner");
+        assert!(win.click_by_name("Review"));
+        win.force_draw();
+        win.assert_has_text("Another app is being planned.");
+        assert!(win.find_by_name("Build app").unwrap().disabled);
+        win.update_root(|wb, cx| { wb.show_canvas(Some(&building)); cx.notify(); });
+        win.force_draw();
+        win.assert_has_node(AccessibilityRole::Region, "Pending app");
+        win.update_root(|wb, _| wb.shutdown());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn nothing_runs_on_a_reopened_app_canvas_until_a_view_is_selected() {
+        for (tag, count) in [("reopen-one", 1), ("reopen-three", 3)] {
+            let (mut win, data, ws, _transport) = open_app(tag, |ws| app_of(ws, count, count));
+            win.update_root(|wb, cx| {
+                wb.save_canvas_now();
+                wb.shutdown();
+                cx.notify();
+            });
+            drop(win);
+            let mut win = open_in(&data);
+            with_project(&mut win, DiscoverySlot::ready(app_of(&ws, count, count)));
+            win.update_root(|wb, cx| {
+                wb.cached_loads_pending.clear();
+                wb.sync_open();
+                cx.notify();
+            });
+            win.force_draw();
+            assert!(win.read_root().canvas.current_app().is_some(), "{tag}");
+            assert!(win.read_root().canvas.selected.is_none(), "{tag}");
+            assert!(win.read_root().opened.is_none(), "{tag}");
+            assert!(win.click_by_name("Setlist view"));
+            win.update_root(|wb, _| { wb.sync_open(); });
+            let key = AppKey::of_view(&ws, "rehearsal", "setlist");
+            assert_eq!(win.read_root().opened.as_ref(), Some(&key), "{tag}");
+            win.update_root(|wb, _| wb.shutdown());
+            let _ = std::fs::remove_dir_all(data);
+        }
+    }
+
+    #[test]
+    fn an_app_of_one_view_is_that_view() {
+        let (mut win, data, ws, transport) = open_app("one-view", |ws| app_of(ws, 1, 1));
+        let only = AppKey::of_view(&ws, "rehearsal", "setlist");
+        let check = |win: &gedk::testing::TestApp<Workbench>| {
+            assert_eq!(win.read_root().canvas.selected.as_ref(), Some(&only));
+            assert_eq!(win.read_root().opened.as_ref(), Some(&only), "it runs");
+            assert!(!win.read_root().parked);
+            win.assert_has_node(AccessibilityRole::Button, "Pause the module (F7)");
+            win.assert_has_text("This app has one view.");
+            assert!(win.find_by_name_contains("Editing").is_none(), "no part to tell from a whole");
+        };
+        check(&win);
+        let canvas = win.find_by_name("Workbench canvas").unwrap().bounds;
+        win.click_at(canvas.origin.x.0 + 6.0, canvas.origin.y.0 + 6.0);
+        win.update_root(|wb, _| { wb.sync_open(); });
+        win.force_draw();
+        check(&win);
+        assert!(win.click_by_name("Describe a change to the app"));
+        win.type_text("Add a filter");
+        assert!(win.click_by_name("Send"));
+        wait(&mut win, "the message", |_| !transport.sent.lock().unwrap().is_empty());
+        let sent = transport.sent.lock().unwrap()[0].clone();
+        assert!(sent.contains("Add a filter") && !sent.contains("[Editing"), "{sent}");
+        win.update_root(|wb, _| wb.shutdown());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn an_answer_to_the_agents_own_question_widens_what_may_change() {
+        use gedk::fix_here::{AgentPendingRequest, AgentQuestion, AgentQuestionOption};
+        let (mut win, data, ws, transport) = open_app("native-question", |ws| three_views(ws, 3));
+        assert!(win.click_by_name("Setlist view"));
+        win.force_draw();
+        assert!(win.click_by_name("Describe a change to Setlist"));
+        win.type_text("Use a warmer accent");
+        assert!(win.click_by_name("Change Setlist"));
+        wait(&mut win, "the message", |_| !transport.sent.lock().unwrap().is_empty());
+        let option = |label: &str, description: &str| AgentQuestionOption {
+            label: label.into(),
+            description: description.into(),
+        };
+        transport.asks.lock().unwrap().push(AgentPendingRequest {
+            request_id: "q1".into(),
+            questions: vec![AgentQuestion {
+                id: "which".into(),
+                header: "Views".into(),
+                question: "The accent is shared. Which views should change?".into(),
+                options: vec![
+                    option("Setlist and Parts", "They stay alike."),
+                    option("Only Setlist", "Parts keeps its colour."),
+                ],
+                multi_select: false,
+            }],
+        });
+        {
+            let mut t = transport.thread.lock().unwrap();
+            (t.status, t.waiting_for_input, t.pending_request_count) = ("waiting".into(), true, 1);
+        }
+        wait(&mut win, "the question", |w| w.find_by_name("Setlist and Parts").is_some());
+        win.assert_has_text("Waiting for you");
+        let state = |win: &mut gedk::testing::TestApp<Workbench>, id: &str| {
+            win.update_root(|wb, cx| {
+                let plan = wb.current_plan().unwrap().clone();
+                wb.view_state(plan.view(id).unwrap(), cx.app())
+            })
+        };
+        assert_eq!(state(&mut win, "parts"), protocol::ViewState::Affected);
+        assert_ne!(state(&mut win, "rehearse"), protocol::ViewState::Affected);
+
+        transport.thread.lock().unwrap().status = "running".into();
+        assert!(win.click_by_name("Setlist and Parts"));
+        wait(&mut win, "the answer", |_| !transport.answers.lock().unwrap().is_empty());
+        assert_eq!(*transport.answers.lock().unwrap(), ["Setlist and Parts"]);
+        wait(&mut win, "the run to go on", |w| w.find_by_name("Building Setlist and Parts").is_some());
+        win.update_root(|wb, cx| { wb.poll(cx); });
+        assert_eq!(state(&mut win, "parts"), protocol::ViewState::Building);
+        assert_eq!(state(&mut win, "rehearse"), protocol::ViewState::Unchanged);
+        let _ = ws;
+        win.update_root(|wb, _| wb.shutdown());
+        let _ = std::fs::remove_dir_all(data);
+    }
+
+    #[test]
+    fn a_picture_cut_short_is_taken_again() {
+        let (mut win, data, ws, _transport) = open_app("cut-short", |ws| three_views(ws, 3));
+        let first = AppKey::of_view(&ws, "rehearsal", "setlist");
+        let second = AppKey::of_view(&ws, "rehearsal", "rehearse");
+        win.update_root(|wb, _| {
+            // Pictures from an earlier session are looked for first; there are none.
+            wb.cached_loads_pending.clear();
+            wb.sync_open();
+            assert_eq!(wb.opened.as_ref(), Some(&first), "nothing is selected, so pictures are taken");
+            assert!(wb.capturing());
+            // The first frame comes before the worker heard the size to draw.
+            surface::publish(Arc::new(RgbaFrame {
+                width: 8, height: 8, scale: 1.0, pixels: vec![0; 8 * 8 * 4].into(), seq: 0,
+            }));
+            wb.select_app(second.clone(), false);
+            wb.sync_open();
+            assert_eq!(wb.opened.as_ref(), Some(&second));
+            assert!(wb.is_stale(&first));
+            wb.clear_canvas_selection();
+            wb.sync_open();
+            assert_eq!(wb.opened.as_ref(), Some(&first), "it gets its turn again");
+            wb.shutdown();
+        });
+        surface::clear();
+        let _ = std::fs::remove_dir_all(data);
+    }
+
     #[test]
     fn pending_build_fits_a_busy_canvas_and_dismissal_returns_to_the_apps() {
         let (mut win, data) = open("pending-camera");
@@ -5218,9 +6022,9 @@ mod tests {
         std::fs::create_dir_all(&ws).unwrap();
         std::fs::write(ws.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
         with_project(&mut win, DiscoverySlot::ready(runnable("existing")));
-        let overview = win.read_root().canvas.camera;
+        win.update_root(|wb, _| wb.zoom_to(2.));
+        let before = win.read_root().canvas.camera;
         win.update_root(|wb, cx| {
-            wb.zoom_to(2.);
             wb.set_ghost_building_for_test(cx);
         });
         for _ in 0..2 {
@@ -5237,7 +6041,7 @@ mod tests {
         win.force_draw();
         win.force_draw();
         assert!(win.click_by_name("Dismiss"));
-        assert_eq!(win.read_root().canvas.camera, overview);
+        assert_eq!(win.read_root().canvas.camera, before, "the shared canvas is as it was left");
         assert!(win.find_by_name("existing frame").is_some());
         assert!(win.click_by_name("New app"));
         win.assert_has_text("Choose a panel layout");
@@ -5306,7 +6110,7 @@ mod tests {
         let agents_md = std::fs::read_to_string(ws.join("AGENTS.md")).unwrap();
         assert!(agents_md.contains(template::AGENTS_MARKER));
         win.assert_has_node(AccessibilityRole::Region, "Pending app");
-        win.assert_has_text("App chat");
+        win.assert_has_text("Untitled app");
         win.assert_has_text("Building your app…");
         assert!(win.window().has_pending_animation_frame());
         win.set_accessibility_preferences(gedk::platform::AccessibilityPreferences {
@@ -5367,6 +6171,7 @@ mod tests {
                         tier: crate::workbench::project::Tier::Module,
                         ok_dir: Some(PathBuf::from("/ok")),
                         ok_has_host: true,
+                        view: None,
                     }],
                     ..Default::default()
                 });
@@ -5713,6 +6518,7 @@ mod tests {
             tier: crate::workbench::project::Tier::Module,
             ok_dir: Some(PathBuf::from("/ok")),
             ok_has_host: true,
+            view: None,
         });
         with_project(&mut win, DiscoverySlot::ready(d));
         win.force_draw();
@@ -6013,6 +6819,7 @@ mod tests {
                 tier: crate::workbench::project::Tier::Module,
                 ok_dir: Some(PathBuf::from("/ok")),
                 ok_has_host: true,
+                view: None,
             });
         }
         with_project(&mut win, DiscoverySlot::ready(d.clone()));
@@ -6044,6 +6851,7 @@ mod tests {
             tier: crate::workbench::project::Tier::Module,
             ok_dir: Some(PathBuf::from("/ok")),
             ok_has_host: true,
+            view: None,
         });
         win.update_root(|wb, cx| {
             wb.projects.slots[0].current = Some(d2);

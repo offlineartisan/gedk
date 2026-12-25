@@ -376,7 +376,7 @@ impl Projects {
     }
 
     /// Returns every hostable target across all projects with a last good discovery,
-    /// deduplicated by `(workspace_root, package)`.
+    /// deduplicated by [`AppKey`].
     pub(super) fn all_hostable_targets(&self) -> Vec<(usize, &Discovery, &Target)> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
@@ -388,7 +388,7 @@ impl Projects {
                 if !t.ok_has_host {
                     continue;
                 }
-                let key = AppKey::new(&d.workspace_root, &t.package);
+                let key = AppKey::of(&d.workspace_root, t);
                 if seen.insert(key) {
                     out.push((i, d, t));
                 }
@@ -410,7 +410,7 @@ impl Projects {
             if let Some(t) = d
                 .targets
                 .iter()
-                .find(|t| t.package == key.package && t.ok_has_host)
+                .find(|t| t.package == key.package && t.view == key.view && t.ok_has_host)
             {
                 return Some((i, d, t));
             }
@@ -1037,6 +1037,7 @@ mod tests {
             tier: Tier::Module,
             ok_dir: None,
             ok_has_host: false,
+            view: None,
         });
         assert_eq!(
             unhostable_line(&d).as_deref(),
@@ -1057,6 +1058,7 @@ mod tests {
                     tier: Tier::Module,
                     ok_dir: Some(PathBuf::from("/ok")),
                     ok_has_host: true,
+                    view: None,
                 })
                 .collect(),
             ..Discovery::default()

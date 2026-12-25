@@ -7,6 +7,10 @@
 //! and so is an Adapter whose resolved gedk comes from a source its generated crate
 //! cannot name.
 //!
+//! A package can also declare several views in `[[package.metadata.workbench.views]]`. It is
+//! then one [`AppPlan`], with one View target for each view that already names its `panel`.
+//! Views without one are planned: the Workbench draws them as placeholders on the app's canvas.
+//!
 //! Each target carries the gedk copy it resolves, and whether that copy hosts modules,
 //! because one workspace can mix copies: a module built on a new copy runs even when an
 //! adapter beside it is still on one that predates hosting.
@@ -323,6 +327,71 @@ pub enum Tier {
         /// The path to the sandbox entry function (e.g. `crate::create_app`).
         root: String,
     },
+    /// One declared view of an app; a generated adapter crate exports its `HostView` type.
+    View {
+        /// The path from the view's `panel` key, such as `crate::views::setlist::Setlist`.
+        panel: String,
+    },
+}
+
+/// A link from one view to another, such as "Play" from a setlist to the player.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewLink {
+    /// The id of the view it opens.
+    pub view: String,
+    /// What the user does to follow it.
+    pub label: String,
+}
+
+/// One view an app declares in `[[package.metadata.workbench.views]]`.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct ViewSpec {
+    /// A short kebab-case id, unique in the app.
+    pub id: String,
+    /// The name people see.
+    pub title: String,
+    /// What the view is for, in a few words.
+    pub purpose: String,
+    /// When someone uses it.
+    pub when: String,
+    /// What it shows.
+    pub shows: String,
+    /// What it deliberately leaves to other views.
+    pub leaves_out: String,
+    /// The views it leads to.
+    pub opens: Vec<ViewLink>,
+    /// The view's `HostView` type, or `None` while it is only planned.
+    pub panel: Option<String>,
+}
+
+/// An app and the views it declares, in the order the manifest lists them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppPlan {
+    /// The package name.
+    pub package: String,
+    /// The package's manifest.
+    pub manifest: PathBuf,
+    /// The name people see.
+    pub title: String,
+    /// Every declared view, built or planned. Never empty.
+    pub views: Vec<ViewSpec>,
+}
+
+impl AppPlan {
+    /// Returns the view with `id`.
+    pub fn view(&self, id: &str) -> Option<&ViewSpec> {
+        self.views.iter().find(|v| v.id == id)
+    }
+}
+
+/// Returns `id` as people would write it: `song-setup` becomes `Song setup`.
+pub fn readable_name(id: &str) -> String {
+    let text = id.replace(['-', '_'], " ");
+    let mut chars = text.trim().chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// One runnable package.
@@ -342,6 +411,8 @@ pub struct Target {
     /// Whether that copy has module hosting (`host/abi.rs`). [`parse_metadata`] leaves it
     /// false; [`discover`] fills it in.
     pub ok_has_host: bool,
+    /// The declared view this target runs, or `None` for a package that is one whole view.
+    pub view: Option<String>,
 }
 
 /// What a project contains, from `cargo metadata`.
@@ -357,13 +428,31 @@ pub struct Discovery {
     /// `crates/gedk/src/host/abi.rs` or `src/host/abi.rs` under its checkout. With no
     /// targets, whether `ok_dir`'s does.
     pub ok_has_host: bool,
-    /// Runnable packages, sorted by name.
+    /// Runnable packages, sorted by name. An app with declared views has one per built view,
+    /// in the order it declares them.
     pub targets: Vec<Target>,
+    /// Apps that declare their views, sorted by package.
+    pub apps: Vec<AppPlan>,
     /// Packages that depend on gedk but cannot run here, by name.
     pub unhostable: Vec<String>,
     /// Directories of every path package (`source == null`), including the resolved
     /// gedk and gedk-platform, plus the workspace `Cargo.lock`.
     pub watch_roots: Vec<PathBuf>,
+}
+
+impl Target {
+    /// Returns what tells this target apart from the others of its workspace: the package name,
+    /// followed by the view when it runs one.
+    pub fn slug(&self) -> String {
+        super::canvas::app_slug(&self.package, self.view.as_deref())
+    }
+}
+
+impl Discovery {
+    /// Returns the declared views of `package`, if it declares any.
+    pub fn app(&self, package: &str) -> Option<&AppPlan> {
+        self.apps.iter().find(|a| a.package == package)
+    }
 }
 
 /// The package name gedk publishes under.
@@ -384,6 +473,77 @@ pub fn parse_metadata(json: &str) -> Result<Discovery, String> {
 pub fn has_sandbox_entry(src_path: &Path) -> bool {
     std::fs::read_to_string(src_path)
         .is_ok_and(|src| src.contains("pub fn create_app("))
+}
+
+/// The most views one app may declare. A plan past this is a mistake, not a canvas.
+const MAX_VIEWS: usize = 24;
+
+/// Reads `metadata.workbench.views` of package `p`. An entry that is not a table, has no usable
+/// id or repeats one is skipped, so one bad entry does not hide the others. Returns `None` when
+/// no usable view is declared.
+fn app_plan(p: &Value, package: &str, manifest: &Path) -> Option<AppPlan> {
+    let workbench = p.get("metadata")?.get("workbench")?;
+    let text = |v: &Value, key: &str| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut views: Vec<ViewSpec> = Vec::new();
+    for entry in workbench.get("views")?.as_array()? {
+        let id = text(entry, "id");
+        if !super::template::valid_name(&id) || views.iter().any(|v| v.id == id) {
+            continue;
+        }
+        let title = Some(text(entry, "title"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| readable_name(&id));
+        let opens = entry
+            .get("opens")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|link| {
+                let view = match link.as_str() {
+                    Some(id) => id.trim().to_owned(),
+                    None => text(link, "view"),
+                };
+                (!view.is_empty() && view != id).then(|| ViewLink {
+                    view,
+                    label: text(link, "label"),
+                })
+            })
+            .collect();
+        views.push(ViewSpec {
+            title,
+            purpose: text(entry, "purpose"),
+            when: text(entry, "when"),
+            shows: text(entry, "shows"),
+            leaves_out: text(entry, "leaves_out"),
+            opens,
+            panel: Some(text(entry, "panel")).filter(|p| !p.is_empty()),
+            id,
+        });
+        if views.len() == MAX_VIEWS {
+            break;
+        }
+    }
+    if views.is_empty() {
+        return None;
+    }
+    let ids: Vec<String> = views.iter().map(|v| v.id.clone()).collect();
+    for view in &mut views {
+        view.opens.retain(|link| ids.contains(&link.view));
+    }
+    Some(AppPlan {
+        package: package.to_owned(),
+        manifest: manifest.to_path_buf(),
+        title: Some(text(workbench, "title"))
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| readable_name(package)),
+        views,
+    })
 }
 
 fn parse_metadata_with(
@@ -423,6 +583,7 @@ fn parse_metadata_with(
         .collect();
 
     let mut targets = Vec::new();
+    let mut apps = Vec::new();
     let mut unhostable = Vec::new();
     // The first member's declared gedk path, for when no target resolves a copy.
     let mut first_path: Option<PathBuf> = None;
@@ -466,6 +627,34 @@ fn parse_metadata_with(
             .get("targets")
             .and_then(Value::as_array)
             .and_then(|ts| ts.iter().find(|t| has_any(t, "kind", &LIB_KINDS)));
+        if let Some(plan) = app_plan(p, name, &manifest) {
+            let copy = resolved_gedk(id, ok_dep, &by_id, &nodes, packages);
+            let lib_name = lib.and_then(|l| l.get("name")).and_then(Value::as_str);
+            let nameable = copy.as_ref().is_some_and(|c| adapter_can_name(&c.source));
+            if let Some(lib_name) = lib_name.filter(|_| nameable) {
+                if adapter_copy.is_none() {
+                    adapter_copy = copy.as_ref().map(|c| c.dir.clone());
+                }
+                let ok_dir = copy.map(|c| checkout_of(&c.dir));
+                targets.extend(plan.views.iter().filter_map(|v| {
+                    Some(Target {
+                        package: name.to_owned(),
+                        manifest: manifest.clone(),
+                        lib_name: lib_name.to_owned(),
+                        tier: Tier::View {
+                            panel: v.panel.clone()?,
+                        },
+                        ok_dir: ok_dir.clone(),
+                        ok_has_host: false,
+                        view: Some(v.id.clone()),
+                    })
+                }));
+            } else if plan.views.iter().any(|v| v.panel.is_some()) {
+                unhostable.push(name.to_owned());
+            }
+            apps.push(plan);
+            continue;
+        }
         let root = p
             .get("metadata")
             .and_then(|m| m.get("workbench"))
@@ -498,7 +687,9 @@ fn parse_metadata_with(
                 let copy = resolved_gedk(id, ok_dep, &by_id, &nodes, packages);
                 let first = match tier {
                     Tier::Module => &mut module_copy,
-                    Tier::Adapter { .. } | Tier::Sandbox { .. } => &mut adapter_copy,
+                    Tier::Adapter { .. } | Tier::Sandbox { .. } | Tier::View { .. } => {
+                        &mut adapter_copy
+                    }
                 };
                 if first.is_none() {
                     *first = copy.as_ref().map(|c| c.dir.clone());
@@ -518,6 +709,7 @@ fn parse_metadata_with(
                     tier,
                     ok_dir: copy.map(|c| checkout_of(&c.dir)),
                     ok_has_host: false,
+                    view: None,
                 })
             }
             _ => unhostable.push(name.to_owned()),
@@ -545,7 +737,9 @@ fn parse_metadata_with(
         }
     }
 
+    // Stable, so the views of one app keep the order its manifest lists them in.
     targets.sort_by(|a, b| a.package.cmp(&b.package));
+    apps.sort_by(|a, b| a.package.cmp(&b.package));
     unhostable.sort();
     unhostable.dedup();
 
@@ -563,6 +757,7 @@ fn parse_metadata_with(
         ok_dir,
         ok_has_host: false,
         targets,
+        apps,
         unhostable,
         watch_roots,
     })
@@ -988,6 +1183,59 @@ mod tests {
     }
 
     #[test]
+    fn declared_views_make_a_plan_and_only_those_with_a_panel_run() {
+        let views = json!([
+            {
+                "id": "setlist", "title": "Setlist", "purpose": "Pick tonight's songs",
+                "panel": "crate::views::setlist::Setlist",
+                "opens": [{ "view": "song-setup", "label": "Edit" }, { "view": "gone" }, "setlist"],
+            },
+            { "id": "song-setup", "opens": ["setlist"] },
+            { "id": "../escape", "title": "Not a name" },
+            { "title": "No id" },
+            { "id": "setlist", "title": "A second setlist" },
+            "not a table",
+        ]);
+        let app = |metadata| {
+            package(
+                "rehearsal",
+                "/r/rehearsal",
+                ok_dep("/ok/crates/gedk", Value::Null, Value::Null),
+                lib("rehearsal", &["rlib"]),
+                metadata,
+            )
+        };
+        let read = |metadata| parse_metadata(&self::metadata("/r", vec![app(metadata)], &[0]));
+        // The app people run by itself does not add a frame beside its views.
+        let d = read(json!({ "workbench": {
+            "views": views, "title": "Rehearsal player", "root": "crate::create_app",
+        } }))
+            .expect("parses");
+        let plan = d.app("rehearsal").expect("plan");
+        assert_eq!(plan.title, "Rehearsal player");
+        let ids: Vec<&str> = plan.views.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, ["setlist", "song-setup"]);
+        assert_eq!(plan.views[1].title, "Song setup");
+        // Links to a view that is not there, or to itself, are left out.
+        assert_eq!(plan.views[0].opens.len(), 1);
+        assert_eq!(plan.views[0].opens[0].label, "Edit");
+        assert!(plan.views[1].panel.is_none());
+
+        let [target] = d.targets.as_slice() else {
+            panic!("one view runs: {:?}", d.targets);
+        };
+        assert_eq!(target.view.as_deref(), Some("setlist"));
+        assert_eq!(target.slug(), "rehearsal--setlist");
+        assert!(matches!(&target.tier, Tier::View { panel } if panel.ends_with("::Setlist")));
+        assert!(d.unhostable.is_empty(), "{:?}", d.unhostable);
+
+        // Before any view is built the plan is all there is.
+        let d = read(json!({ "workbench": { "views": [{ "id": "setlist" }] } })).expect("parses");
+        assert!(d.targets.is_empty() && d.unhostable.is_empty());
+        assert_eq!(d.app("rehearsal").expect("plan").title, "Rehearsal");
+    }
+
+    #[test]
     fn adapters_unhostable_crates_and_the_gedk_vendor_copy() {
         let ok = "/r/crates/gedk";
         let pkgs = vec![
@@ -1043,6 +1291,7 @@ mod tests {
                 },
                 ok_dir: Some(PathBuf::from("/r")),
                 ok_has_host: false,
+                view: None,
             }]
         );
         assert_eq!(d.unhostable, ["rack-standalone", "rack-ui"]);

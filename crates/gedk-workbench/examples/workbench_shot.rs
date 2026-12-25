@@ -3,6 +3,7 @@
 //!
 //! ```sh
 //! cargo run --example workbench_shot -- <project-dir> <out-dir> [--break] [--states] [--setup]
+//! cargo run --example workbench_shot -- <app-dir> <out-dir> --views
 //! ```
 //!
 //! Use `--setup` to render only the new app flow without an agent or a running module.
@@ -15,7 +16,16 @@
 //! `canvas-ghost-no-app.png`, `canvas-running.png`, `canvas-held-picture.png`,
 //! `canvas-zoomed-out.png`, `canvas-failed.png`, `canvas-apps-menu.png`, and
 //! `canvas-context-menu.png`.
+//!
+//! Add `--retina` to any mode to render at twice the pixel density.
+//!
+//! With `--views`, `<app-dir>` is a crate that declares `[[package.metadata.workbench.views]]`.
+//! A scripted agent writes a copy of it one view at a time, as `AGENTS.md` asks, while the real
+//! Workbench plans, builds, hosts and pictures the views. Writes `views-plan.png`,
+//! `views-building.png`, `views-built.png`, `views-selected.png`, `views-one-view-run.png`,
+//! `views-one-view-done.png`, `views-choice.png` and `views-canvases.png`.
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gedk_workbench::ui::theme::btv_theme;
@@ -23,10 +33,23 @@ use gedk_workbench::ui::{bind_desk_keys, DeskAppView};
 use gedk_workbench::workbench::project::ProjectStore;
 use gedk_workbench::workbench::{surface, template};
 use gedk::offscreen::OffscreenRunner;
+use gedk::fix_here::{
+    AgentCapabilities, AgentStartRequest, AgentStartResponse, AgentThreadSnapshot, AgentTransport,
+    FixHereMessage, FixHereMessageRole,
+};
 use gedk::platform::{Modifiers, PlatformEvent, WindowId};
 use gedk::prelude::*;
 
 const SIZE: (u32, u32) = (1420, 900);
+
+/// The display scale and the picture size in pixels: `--retina` doubles both.
+fn pixels() -> (f32, (u32, u32)) {
+    if std::env::args().any(|a| a == "--retina") {
+        (2.0, (SIZE.0 * 2, SIZE.1 * 2))
+    } else {
+        (1.0, SIZE)
+    }
+}
 
 /// Restores a temporarily edited file even if a panic unwinds.
 struct RestoreFile {
@@ -96,7 +119,9 @@ fn main() {
     }
 
     let setup_only = args.iter().any(|a| a == "--setup");
-    if states || setup_only {
+    if args.iter().any(|a| a == "--views") {
+        run_views(&project, &out);
+    } else if states || setup_only {
         run_states(&project, &out, setup_only);
     } else {
         run_single(&project, &out, broken, rails);
@@ -119,7 +144,16 @@ fn open_desk(
     data_dir: PathBuf,
     default_workspace: Option<PathBuf>,
 ) -> OffscreenRunner<DeskAppView> {
-    let mut runner = OffscreenRunner::new(SIZE, 1.0, |app, _| {
+    open_desk_with(data_dir, default_workspace, None)
+}
+
+fn open_desk_with(
+    data_dir: PathBuf,
+    default_workspace: Option<PathBuf>,
+    agent: Option<Arc<dyn AgentTransport>>,
+) -> OffscreenRunner<DeskAppView> {
+    let (scale, size) = pixels();
+    let mut runner = OffscreenRunner::new(size, scale, |app, _| {
         gedk_workbench::ui::css::install_desk_fonts(app);
         app.set_theme(btv_theme(true, false));
         bind_desk_keys(app);
@@ -128,6 +162,9 @@ fn open_desk(
             desk.set_workbench_data_dir(data_dir);
             if let Some(ws) = default_workspace {
                 desk.set_workbench_default_workspace(ws);
+            }
+            if let Some(agent) = agent {
+                desk.set_agent_transport(agent, cx);
             }
             desk
         })
@@ -228,6 +265,316 @@ fn run_single(project: &Path, out: &Path, broken: bool, rails: bool) {
     runner
         .app
         .update_entity(&runner.root, |desk, cx| desk.shutdown(cx));
+}
+
+/// An agent whose replies the replay writes, in place of a live T3 Code thread.
+#[derive(Default)]
+struct ScriptedAgent {
+    thread: Mutex<AgentThreadSnapshot>,
+}
+
+impl ScriptedAgent {
+    fn hear(&self, message: &str) {
+        let mut t = self.thread.lock().unwrap();
+        t.messages
+            .push(FixHereMessage::new(FixHereMessageRole::User, message));
+        t.status = "running".into();
+        t.run_count += 1;
+    }
+
+    fn say(&self, text: &str, done: bool) {
+        let mut t = self.thread.lock().unwrap();
+        t.messages.push(FixHereMessage::agent(text));
+        t.status = if done { "completed" } else { "running" }.into();
+    }
+
+    /// The last message the Workbench sent, as the agent reads it.
+    fn heard(&self) -> String {
+        let t = self.thread.lock().unwrap();
+        let mut sent = t.messages.iter().rev();
+        sent.find(|m| m.role == FixHereMessageRole::User)
+            .map(|m| m.text.clone())
+            .unwrap_or_default()
+    }
+}
+
+impl AgentTransport for ScriptedAgent {
+    fn name(&self) -> &str {
+        "Scripted agent"
+    }
+
+    fn capabilities(&self) -> AgentCapabilities {
+        AgentCapabilities {
+            interrupt: true,
+            ..Default::default()
+        }
+    }
+
+    fn start_thread(&self, req: &AgentStartRequest) -> Result<AgentStartResponse, String> {
+        self.thread.lock().unwrap().thread_id = "scripted".into();
+        self.hear(&req.message);
+        Ok(AgentStartResponse {
+            thread_id: "scripted".into(),
+            link: None,
+            initial_reply: None,
+            status: Some("running".into()),
+        })
+    }
+
+    fn send_message(&self, _thread: &str, message: &str) -> Result<Option<String>, String> {
+        self.hear(message);
+        Ok(None)
+    }
+
+    fn poll_thread(&self, _thread: &str) -> Result<AgentThreadSnapshot, String> {
+        Ok(self.thread.lock().unwrap().clone())
+    }
+}
+
+/// Writes `app` into `dir` with only its first `built` views, as an agent part way through.
+fn write_app(app: &Path, dir: &Path, built: usize) {
+    let read = |p: &str| std::fs::read_to_string(app.join(p)).unwrap_or_else(|e| panic!("{p}: {e}"));
+    let write = |p: &str, text: &str| {
+        let path = dir.join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+            std::fs::write(path, text).unwrap();
+        }
+    };
+    let (mut panels, mut modules) = (0, String::new());
+    let mut manifest = String::new();
+    for line in read("Cargo.toml").lines() {
+        if let Some(path) = line.strip_prefix("panel = \"crate::views::") {
+            panels += 1;
+            if panels > built {
+                continue;
+            }
+            let module = path.split("::").next().unwrap();
+            modules.push_str(&format!("pub mod {module};\n"));
+            let file = format!("src/views/{module}.rs");
+            write(&file, &read(&file));
+        }
+        manifest.push_str(line);
+        manifest.push('\n');
+    }
+    if built == 0 {
+        write("src/lib.rs", "");
+    } else {
+        write("src/model.rs", &read("src/model.rs"));
+        write("src/views/mod.rs", &modules);
+        if built < panels {
+            write("src/lib.rs", "pub mod model;\npub mod views;\n");
+        } else {
+            for file in ["src/app.rs", "src/lib.rs", "src/main.rs"] {
+                write(file, &read(file));
+            }
+        }
+    }
+    write("Cargo.toml", &manifest);
+}
+
+fn run_views(app: &Path, out: &Path) {
+    let root = out.join("views");
+    let _ = std::fs::remove_dir_all(&root);
+    let ws = root.join("ok-modules");
+    template::ensure_workspace(&ws, gedk_crate().as_deref()).expect("create workspace");
+    let agent = Arc::new(ScriptedAgent::default());
+    surface::clear();
+    let mut runner = open_desk_with(root.join("data"), Some(ws.clone()), Some(agent.clone()));
+    let runner = &mut runner;
+    settle(runner, Duration::from_millis(200));
+    for name in ["Panel layout", "Desktop app", "Choose design", "Write brief"] {
+        assert!(click_by_name(runner, name), "click {name}: {}", a11y_text(runner));
+        settle(runner, Duration::from_millis(100));
+    }
+    runner.event(&PlatformEvent::TextInput {
+        window_id: WindowId::PRIMARY,
+        text: "A player for band rehearsals: pick the songs, then loop a section while we play."
+            .to_owned(),
+    });
+    tick(runner);
+    for name in ["Review", "Build app"] {
+        assert!(click_by_name(runner, name), "click {name}: {}", a11y_text(runner));
+        settle(runner, Duration::from_millis(100));
+    }
+    pump_text(runner, "the brief to be sent", Duration::from_secs(10), |_| {
+        !agent.heard().is_empty()
+    });
+    settle(runner, Duration::from_millis(300));
+    shoot(runner, &out.join("views-planning.png"));
+
+    // The plan comes first, and shows before anything is built.
+    let name = app.file_name().unwrap().to_str().unwrap();
+    let dir = ws.join(name);
+    let manifest = std::fs::read_to_string(app.join("Cargo.toml")).expect("app manifest");
+    let titles: Vec<&str> = manifest
+        .split("[[package.metadata.workbench.views]]")
+        .skip(1)
+        .filter_map(|view| view.split_once("title = \"")?.1.split('"').next())
+        .collect();
+    let total = titles.len();
+    write_app(app, &dir, 0);
+    let members = ws.join("Cargo.toml");
+    let text = std::fs::read_to_string(&members).unwrap();
+    let with = text.replacen("members = [", &format!("members = [\"{name}\""), 1);
+    assert_ne!(text, with, "workspace members");
+    std::fs::write(&members, with).unwrap();
+    agent.say(
+        "I split this into one view for each moment you use it, so the view you play from \
+         carries nothing you set up beforehand.",
+        false,
+    );
+    let soon = Duration::from_secs(12);
+    pump_text(runner, "the plan", soon, |text| {
+        titles.iter().all(|t| text.contains(&format!("{t} view, planned")))
+    });
+    settle(runner, Duration::from_millis(400));
+    shoot(runner, &out.join("views-plan.png"));
+
+    // Views arrive one at a time, each with a picture though none is selected.
+    let up = |text: &str, n: usize| {
+        titles[..n]
+            .iter()
+            .all(|t| text.split(" | ").any(|name| name == format!("{t} view")))
+    };
+    for built in 1..=total {
+        write_app(app, &dir, built);
+        if built == total {
+            agent.say("Every view is on the canvas. Select one to change only that view.", true);
+        }
+        pump_views(runner, "views to be pictured", |text, ready| up(text, built) && ready == built);
+        if built + 1 == total {
+            shoot(runner, &out.join("views-building.png"));
+        }
+    }
+    settle(runner, Duration::from_millis(400));
+    shoot(runner, &out.join("views-built.png"));
+
+    // Selecting a view aims the chat at it.
+    let aim = titles[total.min(3) - 1];
+    let bounds = find_bounds_by_name(runner, &format!("{aim} view")).expect("view on the canvas");
+    let (x, y) = bounds_center(bounds);
+    click_at(runner, x, y);
+    pump(runner, "the view to run", soon, |text| {
+        text.contains(&format!("Editing {aim}")) && !text.contains("Building…")
+    });
+    settle(runner, Duration::from_millis(1500));
+    shoot(runner, &out.join("views-selected.png"));
+    say(runner, &format!("Describe a change to {aim}"), "Make the section name larger", &format!("Change {aim}"));
+    pump_text(runner, "the scoped message", soon, |_| {
+        agent.heard().ends_with("Make the section name larger")
+    });
+    eprintln!("agent heard:\n{}", agent.heard());
+    assert!(agent.heard().starts_with("[Editing view "));
+    settle(runner, Duration::from_millis(600));
+    shoot(runner, &out.join("views-one-view-run.png"));
+
+    let module = manifest
+        .split("panel = \"crate::views::")
+        .nth(total.min(3))
+        .and_then(|p| p.split("::").next())
+        .unwrap();
+    let file = dir.join(format!("src/views/{module}.rs"));
+    let source = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, source.replace("px(64.0)", "px(96.0)")).unwrap();
+    agent.say("The section name is half again as large.", true);
+    settle(runner, Duration::from_millis(4000));
+    shoot(runner, &out.join("views-one-view-done.png"));
+
+    // A change that would reach another view is put back to the person.
+    say(runner, &format!("Describe a change to {aim}"), "Use a warmer accent", &format!("Change {aim}"));
+    pump_text(runner, "the second message", soon, |_| {
+        agent.heard().ends_with("Use a warmer accent")
+    });
+    let ids: Vec<&str> = manifest
+        .split("\nid = \"")
+        .skip(1)
+        .filter_map(|v| v.split('"').next())
+        .collect();
+    let aimed = ids[total.min(3) - 1];
+    agent.say(
+        &format!(
+            "The accent also colours {}, so changing it there keeps the two alike.\n\n\
+             Option: Both views | {aimed}, {} | The two stay alike.\n\
+             Option: Only {aim} | {aimed} | {} keeps its colour.",
+            titles[total - 1],
+            ids[total - 1],
+            titles[total - 1],
+        ),
+        true,
+    );
+    pump_text(runner, "the choice", soon, |text| text.contains("Both views"));
+    settle(runner, Duration::from_millis(400));
+    shoot(runner, &out.join("views-choice.png"));
+    let both = runner
+        .window
+        .accessibility_specs()
+        .iter()
+        .find(|s| s.name.as_deref().is_some_and(|n| n.starts_with("Both views")))
+        .map(|s| bounds_center(s.bounds))
+        .expect("choice button");
+    click_at(runner, both.0, both.1);
+    pump_text(runner, "the answer", soon, |_| {
+        agent.heard().starts_with("[Editing views ")
+    });
+    eprintln!("agent heard:\n{}", agent.heard());
+    agent.say("Both views use the warmer accent.", true);
+    settle(runner, Duration::from_millis(600));
+
+    // Letting go of the view aims the chat at the whole app again.
+    let canvas = find_bounds_by_name(runner, "Workbench canvas").expect("canvas");
+    click_at(runner, canvas.origin.x.0 + 12.0, canvas.origin.y.0 + 12.0);
+    settle(runner, Duration::from_millis(300));
+    assert!(
+        a11y_text(runner).contains("Editing the whole app"),
+        "{}",
+        a11y_text(runner)
+    );
+    assert!(click_by_name(runner, "Apps"), "click Apps menu");
+    settle(runner, Duration::from_millis(200));
+    shoot(runner, &out.join("views-canvases.png"));
+
+    runner
+        .app
+        .update_entity(&runner.root, |desk, cx| desk.shutdown(cx));
+}
+
+/// Types into the field named `field` and presses the button named `send`.
+fn say(runner: &mut OffscreenRunner<DeskAppView>, field: &str, text: &str, send: &str) {
+    assert!(click_by_name(runner, field), "{field}: {}", a11y_text(runner));
+    runner.event(&PlatformEvent::TextInput {
+        window_id: WindowId::PRIMARY,
+        text: text.to_owned(),
+    });
+    tick(runner);
+    assert!(click_by_name(runner, send), "{send}: {}", a11y_text(runner));
+}
+
+/// Ticks until `ready` accepts the a11y text and the number of views that show a picture.
+fn pump_views(
+    runner: &mut OffscreenRunner<DeskAppView>,
+    what: &str,
+    ready: impl Fn(&str, usize) -> bool,
+) {
+    // The first view compiles gedk, which takes a while without a warm cache.
+    let until = Instant::now() + Duration::from_secs(300);
+    loop {
+        tick(runner);
+        let text = a11y_text(runner);
+        let pictured = runner
+            .root
+            .read(&runner.app)
+            .workbench()
+            .map_or(0, |wb| wb.read(&runner.app).pictured_views());
+        if ready(&text, pictured) {
+            return;
+        }
+        if Instant::now() > until {
+            shoot(runner, &std::env::temp_dir().join("workbench-shot-timeout.png"));
+            panic!("timed out waiting for {what} ({pictured} pictured); screen reads: {text}");
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
 }
 
 fn run_states(project: &Path, out: &Path, setup_only: bool) {
@@ -544,6 +891,7 @@ fn pump_with_count(
             return;
         }
         if Instant::now() > until {
+            shoot(runner, &std::env::temp_dir().join("workbench-shot-timeout.png"));
             panic!("timed out waiting for {what}; screen reads: {text}");
         }
         std::thread::sleep(Duration::from_millis(16));
@@ -565,6 +913,7 @@ fn pump_text(
             return;
         }
         if Instant::now() > until {
+            shoot(runner, &std::env::temp_dir().join("workbench-shot-timeout.png"));
             panic!("timed out waiting for {what}; screen reads: {text}");
         }
         std::thread::sleep(Duration::from_millis(16));
@@ -578,7 +927,7 @@ fn shoot(runner: &mut OffscreenRunner<DeskAppView>, path: &Path) {
     for px in rgba.as_chunks_mut::<4>().0 {
         px.swap(0, 2);
     }
-    let png = gedk_workbench::workbench::png::encode_rgba(SIZE.0, SIZE.1, &rgba);
+    let png = gedk_workbench::workbench::png::encode_rgba(pixels().1.0, pixels().1.1, &rgba);
     std::fs::write(path, png).expect("write png");
     eprintln!("wrote {}", path.display());
 }

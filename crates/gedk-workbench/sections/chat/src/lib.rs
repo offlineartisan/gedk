@@ -22,6 +22,7 @@ pub struct Extra {
     last_design: usize,
     thread_failed: bool,
     details_open: bool,
+    placeholder: String,
 }
 
 impl SectionExtra for Extra {
@@ -61,6 +62,7 @@ impl SectionExtra for Extra {
             last_design: 0,
             thread_failed: false,
             details_open: false,
+            placeholder: String::new(),
         }
     }
 
@@ -86,6 +88,18 @@ impl Render for Panel {
         } else {
             &self.extra.brief
         };
+        // The placeholder names the view a message would change.
+        if step == ChatStep::Thread && self.extra.placeholder != self.model.placeholder {
+            self.extra.placeholder.clone_from(&self.model.placeholder);
+            let hint = match self.model.placeholder.as_str() {
+                "" => "Message T3 Code…".to_owned(),
+                hint => hint.to_owned(),
+            };
+            self.extra.reply.update(cx, |input, _| {
+                input.set_a11y_label(hint.trim_end_matches('…'));
+                input.set_placeholder(hint);
+            });
+        }
         // A failed send returns its text asynchronously. Details also edits the same
         // composer. Sync once on those transitions so ordinary echoes never reset typing.
         let failed = self.model.thread_failed && !self.extra.thread_failed;

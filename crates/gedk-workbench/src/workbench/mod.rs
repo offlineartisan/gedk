@@ -672,7 +672,7 @@ impl Core {
         self.changed = true;
         let built = match &target.tier {
             Tier::Module => Ok(target.clone()),
-            Tier::Adapter { .. } | Tier::Sandbox { .. } => {
+            Tier::Adapter { .. } | Tier::Sandbox { .. } | Tier::View { .. } => {
                 self.tools
                     .write_adapter(project, target, &self.cfg.cache_dir.join("adapters"))
             }
@@ -990,7 +990,7 @@ impl Core {
         let target_dir = build::target_dir_for(&self.cfg.cache_dir, target_key);
         // An adapter is its own workspace; its relative paths are relative to it.
         let workspace_root = match self.target.as_ref().map(|t| &t.tier) {
-            Some(Tier::Adapter { .. } | Tier::Sandbox { .. }) => t
+            Some(Tier::Adapter { .. } | Tier::Sandbox { .. } | Tier::View { .. }) => t
                 .manifest
                 .parent()
                 .map(Path::to_path_buf)
@@ -1015,7 +1015,7 @@ impl Core {
             .as_ref()
             .map(|m| m.name.clone())
             .filter(|n| !n.is_empty())
-            .or_else(|| self.target.as_ref().map(|t| t.package.clone()))
+            .or_else(|| self.target.as_ref().map(Target::slug))
             .unwrap_or_default();
         let cancel = self.tools.start_build(req, self.build_tx.clone());
         let now = Instant::now();
@@ -1396,9 +1396,9 @@ impl Core {
                         if let Some(ref target) = self.target {
                             env.push((
                                 "BTV_NODE_NAME".to_owned(),
-                                node_bus::node_name(&target.package),
+                                node_bus::node_name(&target.slug()),
                             ));
-                            env.push(("BTV_NODE_PACKAGE".to_owned(), target.package.clone()));
+                            env.push(("BTV_NODE_PACKAGE".to_owned(), target.slug()));
                         }
                         let spec = WorkerSpec {
                             exe: self.cfg.worker_exe.clone(),
@@ -1669,6 +1669,7 @@ mod tests {
                 tier: Tier::Module,
                 ok_dir: t.ok_dir.clone(),
                 ok_has_host: t.ok_has_host,
+                view: None,
             })
         }
 
@@ -1744,8 +1745,10 @@ mod tests {
             tier: Tier::Module,
             ok_dir: Some(PathBuf::from("/ok")),
             ok_has_host: true,
+            view: None,
         };
         let d = Discovery {
+            apps: Vec::new(),
             workspace_root: PathBuf::from("/ws"),
             ok_dir: Some(PathBuf::from("/ok")),
             ok_has_host: true,

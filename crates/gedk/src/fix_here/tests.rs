@@ -444,6 +444,113 @@ fn transport_without_queueing_gets_the_message_when_the_run_settles() {
 }
 
 #[test]
+fn a_conversation_the_host_shows_is_followed_without_the_popup() {
+    let host = FakeHost::new(false);
+    host.add_thread(HostThread {
+        id: "t-shown".to_string(),
+        status: "completed".to_string(),
+        messages: vec![FixHereMessage::agent("From last time.")],
+        ..Default::default()
+    });
+    let cfg = FixHereConfig::for_t3_code("Demo App", PathBuf::from("."))
+        .vendored_gedk(None)
+        .transport(host.clone());
+    let (mut harness, fix_here) = open(cfg);
+    let reads = |h: &Harness, text: &str| {
+        fix_here.read(h.app()).messages().iter().any(|m| m.text == text)
+    };
+    harness.app_mut().update_entity(&fix_here, |ctrl, cx| {
+        ctrl.restore_thread_session("t-shown", FixHereScope::App, false, cx);
+        ctrl.set_shown_by_host(true, cx);
+    });
+    pump_until(&mut harness, "the earlier messages load", |h| reads(h, "From last time."));
+    host.thread("t-shown", |t| t.messages.push(FixHereMessage::agent("Sent elsewhere.")));
+    pump_until(&mut harness, "a later message arrives", |h| reads(h, "Sent elsewhere."));
+}
+
+#[test]
+fn a_message_can_join_the_run_instead_of_waiting_for_it() {
+    for steers in [false, true] {
+        let host = FakeHost::connected();
+        let cfg = FixHereConfig::for_t3_code("Demo App", PathBuf::from("."))
+            .vendored_gedk(None)
+            .transport(host.clone());
+        let (mut harness, fix_here) = open(cfg);
+        start_thread(&mut harness, &fix_here, "Build it");
+        host.thread("t-1", |t| t.status = "running".to_string());
+        pump_until(&mut harness, "the run is seen", |h| {
+            *fix_here.read(h.app()).status() == FixHereThreadState::Running
+        });
+        harness.app_mut().update_entity(&fix_here, |ctrl, cx| {
+            ctrl.set_steers_while_busy(steers);
+            ctrl.send_prompt("Make it one view".to_string(), cx);
+        });
+        let steered = |host: &FakeHost| {
+            host.with(|s| s.option_sends.iter().any(|(_, _, o)| o.mode == AgentSendMode::Steer))
+        };
+        if steers {
+            pump_until(&mut harness, "the message joins the run", |_| steered(&host));
+        } else {
+            pump_until(&mut harness, "the message is taken", |h| {
+                !fix_here.read(h.app()).messages().iter().any(|m| m.pending)
+            });
+            assert!(!steered(&host));
+        }
+    }
+}
+
+#[test]
+fn a_preamble_reaches_the_agent_but_not_a_draft_that_comes_back() {
+    struct FlakyTransport {
+        sent: Mutex<Vec<String>>,
+    }
+    impl AgentTransport for FlakyTransport {
+        fn name(&self) -> &str {
+            "Flaky"
+        }
+        fn start_thread(&self, req: &AgentStartRequest) -> Result<AgentStartResponse, String> {
+            self.sent.lock().unwrap().push(req.message.clone());
+            Err("Can't reach the agent.".to_string())
+        }
+        fn send_message(&self, _id: &str, _message: &str) -> Result<Option<String>, String> {
+            Err("unused".to_string())
+        }
+        fn poll_thread(&self, _id: &str) -> Result<AgentThreadSnapshot, String> {
+            Err("unused".to_string())
+        }
+    }
+    let transport = Arc::new(FlakyTransport {
+        sent: Mutex::new(Vec::new()),
+    });
+    let config =
+        FixHereConfig::for_t3_code("Demo", "/tmp/demo-repo").transport(transport.clone());
+    let (mut harness, fix_here) = open(config);
+    open_popup(&mut harness, &fix_here);
+    harness.app_mut().update_entity(&fix_here, |ctrl, cx| {
+        ctrl.set_message_preamble(Some("[Editing view a: A]\nOnly this view.".to_string()));
+        ctrl.send_prompt("Fix the label\n\nand the color".to_string(), cx);
+        // A preamble set while the message is on its way is not the one it was sent with.
+        ctrl.set_message_preamble(None);
+    });
+    pump_until(&mut harness, "the send fails", |h| {
+        matches!(
+            fix_here.read(h.app()).status(),
+            FixHereThreadState::Error(_)
+        )
+    });
+    let sent = transport.sent.lock().unwrap()[0].clone();
+    assert!(
+        sent.ends_with("[Editing view a: A]\nOnly this view.\n\nFix the label\n\nand the color"),
+        "{sent}"
+    );
+    let ctrl = fix_here.read(harness.app());
+    assert_eq!(
+        ctrl.composer().read(harness.app()).text(),
+        "Fix the label\n\nand the color"
+    );
+}
+
+#[test]
 fn failed_start_reports_the_error_and_returns_the_text() {
     struct DownTransport;
     impl AgentTransport for DownTransport {

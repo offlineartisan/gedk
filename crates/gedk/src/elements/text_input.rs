@@ -505,6 +505,16 @@ impl TextInputState {
         self.clear_preedit();
     }
 
+    /// Replaces the hint shown while the field is empty.
+    pub fn set_placeholder(&mut self, placeholder: impl Into<String>) {
+        self.placeholder = placeholder.into();
+    }
+
+    /// Replaces the name assistive technology reads for the field.
+    pub fn set_a11y_label(&mut self, label: impl Into<String>) {
+        self.a11y_label = Some(label.into());
+    }
+
     pub fn set_text(&mut self, text: impl Into<String>) {
         let mut clean = sanitize_for_mode(&text.into(), self.multiline);
         if let Some(max) = self.max_length {

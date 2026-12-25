@@ -3,7 +3,7 @@
 //! and versioned `canvas.json` persistence.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::host::RgbaFrame;
 use super::png;
-use super::project::{Preset, Target};
+use super::project::{Discovery, Preset, Target};
 use super::qoi;
 
 /// Dot grid spacing in canvas units.
@@ -51,22 +51,113 @@ const MAX_CANVAS_BYTES: u64 = 4 << 20;
 /// The largest cached frame PNG read from disk (16 MiB).
 const MAX_CACHED_PNG_BYTES: u64 = 16 << 20;
 
-/// Unique identity of one hostable app on the canvas: its workspace root and package name.
+/// Unique identity of one frame: its workspace root, package name and, for an app that declares
+/// several views, the view.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AppKey {
     /// The workspace root reported by `cargo metadata`.
     pub workspace: PathBuf,
     /// The package name.
     pub package: String,
+    /// The declared view, or `None` when the package is one whole view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
 }
 
 impl AppKey {
-    /// Creates an [`AppKey`].
+    /// Creates the [`AppKey`] of a package that is one whole view.
     pub fn new(workspace: impl Into<PathBuf>, package: impl Into<String>) -> Self {
         Self {
             workspace: workspace.into(),
             package: package.into(),
+            view: None,
         }
+    }
+
+    /// Creates the [`AppKey`] of declared view `view` of `package`.
+    pub fn of_view(
+        workspace: impl Into<PathBuf>,
+        package: impl Into<String>,
+        view: impl Into<String>,
+    ) -> Self {
+        Self {
+            view: Some(view.into()),
+            ..Self::new(workspace, package)
+        }
+    }
+
+    /// Creates the [`AppKey`] of `target` in `workspace`.
+    pub fn of(workspace: &Path, target: &Target) -> Self {
+        Self {
+            workspace: workspace.to_path_buf(),
+            package: target.package.clone(),
+            view: target.view.clone(),
+        }
+    }
+
+    /// Returns what tells this frame apart from the others of its workspace, which also names
+    /// its node on the bus.
+    pub fn slug(&self) -> String {
+        app_slug(&self.package, self.view.as_deref())
+    }
+}
+
+/// Returns `package`, or `package--view` for a declared view.
+pub fn app_slug(package: &str, view: Option<&str>) -> String {
+    match view {
+        Some(view) => format!("{package}--{view}"),
+        None => package.to_owned(),
+    }
+}
+
+/// One value per frame, found by workspace, package and view without allocating a key.
+#[derive(Clone, Debug, PartialEq)]
+struct FrameMap<T>(HashMap<PathBuf, HashMap<String, Vec<(Option<String>, T)>>>);
+
+impl<T> Default for FrameMap<T> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<T> FrameMap<T> {
+    fn get(&self, workspace: &Path, package: &str, view: Option<&str>) -> Option<&T> {
+        self.0
+            .get(workspace)?
+            .get(package)?
+            .iter()
+            .find(|(v, _)| v.as_deref() == view)
+            .map(|(_, value)| value)
+    }
+
+    /// Stores `value` and returns whether `key` was new.
+    fn insert(&mut self, key: &AppKey, value: T) -> bool {
+        let views = self
+            .0
+            .entry(key.workspace.clone())
+            .or_default()
+            .entry(key.package.clone())
+            .or_default();
+        if let Some(slot) = views.iter_mut().find(|(v, _)| *v == key.view) {
+            slot.1 = value;
+            return false;
+        }
+        views.push((key.view.clone(), value));
+        true
+    }
+
+    /// Forgets `key` and returns whether it was there.
+    fn remove(&mut self, key: &AppKey) -> bool {
+        let Some(views) = self
+            .0
+            .get_mut(&key.workspace)
+            .and_then(|packages| packages.get_mut(&key.package))
+        else {
+            return false;
+        };
+        let before = views.len();
+        views.retain(|(v, _)| *v != key.view);
+        views.len() != before
     }
 }
 
@@ -648,15 +739,38 @@ pub fn nearest_free_spot(
         .unwrap_or_else(|| place_free_slot(existing, size))
 }
 
-/// Returns the first hostable target in `targets` whose package was not in `existing_packages`
-/// when an app build started.
+/// Returns the first package in `d` that was not in `existing_packages` when an app build
+/// started: one that declares its views, even before any of them runs, else one that is a whole
+/// view and can.
 pub fn pair_new_package<'a>(
-    targets: &'a [Target],
+    d: &'a Discovery,
     existing_packages: &HashSet<String>,
-) -> Option<&'a Target> {
-    targets
+) -> Option<&'a str> {
+    let planned = d.apps.iter().map(|a| a.package.as_str());
+    let runnable = d
+        .targets
         .iter()
-        .find(|t| t.ok_has_host && !existing_packages.contains(&t.package))
+        .filter(|t| t.ok_has_host)
+        .map(|t| t.package.as_str());
+    planned
+        .chain(runnable)
+        .find(|package| !existing_packages.contains(*package))
+}
+
+/// Horizontal space between views on an app's canvas, wide enough for a labelled arrow.
+pub const VIEW_GAP_X: f32 = 176.0;
+/// Vertical space between rows of views on an app's canvas.
+pub const VIEW_GAP_Y: f32 = 128.0;
+
+/// Returns where view `index` of `count` goes on its app's canvas, for views of size `preset`:
+/// rows of two, or of three once there are more than four views.
+pub fn view_slot(index: usize, count: usize, preset: Preset) -> (f32, f32) {
+    let columns = if count > 4 { 3 } else { 2 };
+    let (w, h) = frame_canvas_size(preset);
+    snap_point(
+        SLOT_ORIGIN_X + (index % columns) as f32 * (w + VIEW_GAP_X),
+        SLOT_ORIGIN_Y + (index / columns) as f32 * (h + VIEW_GAP_Y),
+    )
 }
 
 fn default_frame_preset() -> Preset {
@@ -697,13 +811,84 @@ impl DesktopPlatform {
     pub const ALL: [Self; 3] = [Self::Linux, Self::MacOs, Self::Windows];
 }
 
-/// One app's persisted placement and size on the Workbench canvas.
+/// What one canvas shows: where the camera is, what is selected and which places are named.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(default)]
+pub struct CanvasScene {
+    /// Camera pan and zoom.
+    pub camera: Camera,
+    /// The primary selected frame, or `None` for the whole canvas.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<AppKey>,
+    /// Every selected frame, including `selected`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub selection: Vec<AppKey>,
+    /// Named sections and views of the canvas.
+    pub places: Places,
+}
+
+impl CanvasScene {
+    fn sanitize(&mut self) {
+        self.camera = self.camera.sanitized();
+        for view in &mut self.places.views {
+            view.camera = view.camera.sanitized();
+        }
+    }
+}
+
+/// The canvas of one app. It exists before the app does: `package` is filled in once the agent
+/// has added one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct AppCanvas {
+    /// Stable id, unique in the store.
+    pub id: String,
+    /// The name people see.
+    pub name: String,
+    /// The workspace the app lives in, once one is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PathBuf>,
+    /// The app's package, once it exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// What it shows, kept while another canvas is shown.
+    #[serde(flatten)]
+    pub scene: CanvasScene,
+    /// Versioned Workbench design system every view of the app uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub design_system: Option<String>,
+    /// Release layout chosen for the whole app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_target: Option<ReleaseTarget>,
+    /// The agent thread that builds the app, so its conversation survives a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<String>,
+    /// Packages the workspace already had when the app was asked for, until its own appears.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub existing: Vec<String>,
+}
+
+impl AppCanvas {
+    /// Returns whether this is the canvas of `package` in `workspace`.
+    pub fn holds(&self, workspace: &Path, package: &str) -> bool {
+        self.package.as_deref() == Some(package) && self.workspace.as_deref() == Some(workspace)
+    }
+
+    /// Returns whether nothing was ever asked for on this canvas.
+    pub fn is_blank(&self) -> bool {
+        self.package.is_none() && self.thread.is_none()
+    }
+}
+
+/// One frame's persisted placement and size on a Workbench canvas.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct FrameRecord {
     /// The workspace root of the app's project.
     pub workspace: PathBuf,
     /// The package name.
     pub package: String,
+    /// The declared view, or `None` when the package is one whole view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
     /// Canvas X coordinate (snapped to 8 units).
     pub x: f32,
     /// Canvas Y coordinate (snapped to 8 units).
@@ -740,7 +925,13 @@ impl FrameRecord {
         AppKey {
             workspace: self.workspace.clone(),
             package: self.package.clone(),
+            view: self.view.clone(),
         }
+    }
+
+    /// Returns whether this is the frame of `key`, without cloning.
+    pub fn is(&self, key: &AppKey) -> bool {
+        self.package == key.package && self.view == key.view && self.workspace == key.workspace
     }
 
     /// Returns this frame's outer rectangle in canvas units.
@@ -941,6 +1132,9 @@ impl RailsConfig {
                 );
             }
         }
+        out.push_str("\n### Plan the views\n\n");
+        out.push_str(super::template::VIEW_RAIL);
+        out.push('\n');
         if self.beam_node_bus {
             out.push_str("\n### BEAM/Nerves Node Bus Contract\n\n");
             out.push_str(super::node_bus::NODE_BUS_RAIL_CONTRACT);
@@ -1016,6 +1210,10 @@ struct CanvasFile {
     selection: Vec<AppKey>,
     #[serde(default)]
     rails: RailsConfig,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    apps: Vec<AppCanvas>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    current: Option<String>,
 }
 
 /// Undoable canvas layout: positions, removals, and selection.
@@ -1035,24 +1233,31 @@ pub struct CanvasStore {
     pub places: Places,
     /// The file the store saves to.
     pub path: PathBuf,
-    /// Camera pan and zoom.
+    /// Camera pan and zoom of the canvas being shown.
     pub camera: Camera,
     /// Known frames and their positions/sizes.
     pub frames: Vec<FrameRecord>,
     /// Apps the user took off the canvas (listed under "Off the canvas" in the Apps menu).
     pub removed: Vec<AppKey>,
-    /// The primary selected app, if any. Live run, rail, and reserved keys act on this frame.
+    /// The primary selected frame of the canvas being shown, if any. Live run, rail, and
+    /// reserved keys act on it.
     pub selected: Option<AppKey>,
-    /// Every selected app, including [`Self::selected`] when it is set.
+    /// Every selected frame of that canvas, including [`Self::selected`] when it is set.
     pub selection: Vec<AppKey>,
+    /// Canvases that belong to one app each. Every other app sits on the shared canvas.
+    pub apps: Vec<AppCanvas>,
+    /// The app canvas being shown, or `None` for the shared canvas.
+    current: Option<String>,
+    /// What the shared canvas shows, while an app canvas is shown.
+    shared: CanvasScene,
     /// Persisted Build / Fix Right Here guardrail toggles and target shape.
     pub rails: RailsConfig,
     /// Whether this store was loaded from an existing valid `canvas.json` on disk.
     pub loaded_from_disk: bool,
-    /// O(1) zero-allocation lookup index: workspace -> (package -> index into `frames`).
-    frame_index: std::collections::HashMap<PathBuf, std::collections::HashMap<String, usize>>,
-    /// O(1) zero-allocation lookup set: workspace -> set of removed package names.
-    removed_index: std::collections::HashMap<PathBuf, HashSet<String>>,
+    /// Zero-allocation lookup of indexes into `frames`.
+    frame_index: FrameMap<usize>,
+    /// Zero-allocation lookup of frames taken off the canvas.
+    removed_index: FrameMap<()>,
 }
 
 impl CanvasStore {
@@ -1072,8 +1277,11 @@ impl CanvasStore {
             selection: Vec::new(),
             rails: RailsConfig::default(),
             loaded_from_disk: false,
-            frame_index: std::collections::HashMap::new(),
-            removed_index: std::collections::HashMap::new(),
+            apps: Vec::new(),
+            current: None,
+            shared: CanvasScene::default(),
+            frame_index: FrameMap::default(),
+            removed_index: FrameMap::default(),
         };
         if !path.exists() {
             return store;
@@ -1101,7 +1309,7 @@ impl CanvasStore {
                 let mut seen = HashSet::new();
                 for mut f in file.frames {
                     let key = f.key();
-                    if !seen.insert(key) {
+                    if !seen.insert(key.clone()) {
                         continue;
                     }
                     if !f.x.is_finite() {
@@ -1118,28 +1326,27 @@ impl CanvasStore {
                     }
                     // Older canvases always wrote the default 1×, even when never chosen.
                     f.scale_locked |= f.scale != 1.0;
-                    let idx = store.frames.len();
-                    store
-                        .frame_index
-                        .entry(f.workspace.clone())
-                        .or_default()
-                        .insert(f.package.clone(), idx);
+                    store.frame_index.insert(&key, store.frames.len());
                     store.frames.push(f);
                 }
-                let mut seen_removed = HashSet::new();
                 for key in file.removed {
-                    if seen_removed.insert(key.clone()) {
-                        store
-                            .removed_index
-                            .entry(key.workspace.clone())
-                            .or_default()
-                            .insert(key.package.clone());
+                    if store.removed_index.insert(&key, ()) {
                         store.removed.push(key);
                     }
                 }
                 store.selected = file.selected;
                 store.selection = file.selection;
                 store.normalize_selection();
+                let mut ids = HashSet::new();
+                for mut app in file.apps {
+                    // A canvas nothing was built on is not worth coming back to.
+                    if app.is_blank() || !ids.insert(app.id.clone()) {
+                        continue;
+                    }
+                    app.scene.sanitize();
+                    store.apps.push(app);
+                }
+                store.show(file.current.as_deref());
                 store.rails = file.rails;
                 if file.version < 2 && store.rails == (RailsConfig {target_shape: TargetShape::Module, ..RailsConfig::default()}) {
                     store.rails.target_shape = TargetShape::Sandbox;
@@ -1160,16 +1367,28 @@ impl CanvasStore {
             )
         })?;
         std::fs::create_dir_all(dir)?;
+        let mut apps = self.apps.clone();
+        let scene = match &self.current {
+            Some(id) => {
+                if let Some(app) = apps.iter_mut().find(|a| &a.id == id) {
+                    app.scene = self.scene();
+                }
+                self.shared.clone()
+            }
+            None => self.scene(),
+        };
         let body = serde_json::to_vec_pretty(&CanvasFile {
             version: CANVAS_VERSION,
             options: self.options,
-            places: self.places.clone(),
-            camera: self.camera.sanitized(),
+            places: scene.places,
+            camera: scene.camera.sanitized(),
             frames: self.frames.clone(),
             removed: self.removed.clone(),
-            selected: self.selected.clone(),
-            selection: self.selection_keys(),
+            selected: scene.selected,
+            selection: scene.selection,
             rails: self.rails,
+            apps,
+            current: self.current.clone(),
         })
         .map_err(io::Error::other)?;
         let tmp = self.path.with_extension("json.tmp");
@@ -1179,31 +1398,145 @@ impl CanvasStore {
         })
     }
 
-    /// Returns whether `(workspace, package)` was taken off the canvas without cloning.
+    /// Clears the selection of every canvas and the camera of the one being shown. A selection
+    /// from an earlier session must not start a worker.
+    pub fn forget_selections(&mut self) {
+        self.clear_selection();
+        self.camera = Camera::default();
+        let kept = std::iter::once(&mut self.shared);
+        for scene in kept.chain(self.apps.iter_mut().map(|a| &mut a.scene)) {
+            scene.selected = None;
+            scene.selection.clear();
+        }
+    }
+
+    /// Returns what the canvas being shown shows.
+    fn scene(&self) -> CanvasScene {
+        CanvasScene {
+            camera: self.camera.sanitized(),
+            selected: self.selected.clone(),
+            selection: self.selection_keys(),
+            places: self.places.clone(),
+        }
+    }
+
+    /// Shows app canvas `id`, or the shared canvas for `None` or an unknown id. The canvas being
+    /// left keeps its camera, selection and named places.
+    pub fn show(&mut self, id: Option<&str>) {
+        let id = id.filter(|id| self.apps.iter().any(|a| a.id == *id));
+        if self.current.as_deref() == id {
+            return;
+        }
+        let left = self.scene();
+        match self.current.take() {
+            Some(old) => {
+                if let Some(app) = self.apps.iter_mut().find(|a| a.id == old) {
+                    app.scene = left;
+                }
+            }
+            None => self.shared = left,
+        }
+        let next = match id {
+            Some(id) => {
+                self.current = Some(id.to_owned());
+                self.current_app()
+                    .map(|a| a.scene.clone())
+                    .unwrap_or_default()
+            }
+            None => self.shared.clone(),
+        };
+        self.camera = next.camera;
+        self.places = next.places;
+        self.replace_selection(next.selection, next.selected);
+    }
+
+    /// Returns the app canvas being shown, or `None` on the shared canvas.
+    pub fn current_app(&self) -> Option<&AppCanvas> {
+        let id = self.current.as_deref()?;
+        self.app(id)
+    }
+
+    /// Returns the app canvas with `id`.
+    pub fn app(&self, id: &str) -> Option<&AppCanvas> {
+        self.apps.iter().find(|a| a.id == id)
+    }
+
+    /// Returns the app canvas with `id` for changing.
+    pub fn app_mut(&mut self, id: &str) -> Option<&mut AppCanvas> {
+        self.apps.iter_mut().find(|a| a.id == id)
+    }
+
+    /// Returns the canvas that belongs to `package` in `workspace`, or `None` when it sits on
+    /// the shared canvas.
+    pub fn app_of(&self, workspace: &Path, package: &str) -> Option<&AppCanvas> {
+        self.apps.iter().find(|a| a.holds(workspace, package))
+    }
+
+    /// Returns whether frames of `package` belong on the canvas being shown.
+    pub fn shows(&self, workspace: &Path, package: &str) -> bool {
+        match self.current_app() {
+            Some(app) => app.holds(workspace, package),
+            None => self.app_of(workspace, package).is_none(),
+        }
+    }
+
+    /// Adds an empty app canvas called `name` and returns its id. It is not shown yet.
+    pub fn add_app(&mut self, name: impl Into<String>) -> String {
+        let id = (1..)
+            .map(|n| format!("app-{n}"))
+            .find(|id| self.app(id).is_none())
+            .unwrap_or_default();
+        self.apps.push(AppCanvas {
+            id: id.clone(),
+            name: name.into(),
+            workspace: None,
+            package: None,
+            scene: CanvasScene::default(),
+            design_system: None,
+            release_target: None,
+            thread: None,
+            existing: Vec::new(),
+        });
+        id
+    }
+
+    /// Forgets app canvas `id`, showing the shared canvas if it was shown. Its frames keep
+    /// their places.
+    pub fn drop_app(&mut self, id: &str) {
+        if self.current.as_deref() == Some(id) {
+            self.show(None);
+        }
+        self.apps.retain(|a| a.id != id);
+    }
+
+    /// Returns whether a frame was taken off the canvas without cloning.
     #[inline]
-    pub fn is_removed_parts(&self, workspace: &Path, package: &str) -> bool {
-        self.removed_index
-            .get(workspace)
-            .is_some_and(|pkgs| pkgs.contains(package))
+    pub fn is_removed_parts(&self, workspace: &Path, package: &str, view: Option<&str>) -> bool {
+        self.removed_index.get(workspace, package, view).is_some()
     }
 
     /// Returns whether `key` was taken off the canvas.
     #[inline]
     pub fn is_removed(&self, key: &AppKey) -> bool {
-        self.is_removed_parts(&key.workspace, &key.package)
+        self.is_removed_parts(&key.workspace, &key.package, key.view.as_deref())
     }
 
-    /// Returns the stored frame record for `(workspace, package)` in O(1) without cloning.
+    /// Returns a stored frame record without cloning a key.
     #[inline]
-    pub fn frame_by_parts(&self, workspace: &Path, package: &str) -> Option<&FrameRecord> {
-        let &idx = self.frame_index.get(workspace)?.get(package)?;
+    pub fn frame_by_parts(
+        &self,
+        workspace: &Path,
+        package: &str,
+        view: Option<&str>,
+    ) -> Option<&FrameRecord> {
+        let &idx = self.frame_index.get(workspace, package, view)?;
         self.frames.get(idx)
     }
 
     /// Returns the stored frame record for `key`, if any.
     #[inline]
     pub fn frame(&self, key: &AppKey) -> Option<&FrameRecord> {
-        self.frame_by_parts(&key.workspace, &key.package)
+        self.frame_by_parts(&key.workspace, &key.package, key.view.as_deref())
     }
 
     /// Returns the current multi-select set, falling back to the primary selection.
@@ -1296,12 +1629,9 @@ impl CanvasStore {
     pub fn restore_layout(&mut self, snap: &CanvasLayoutSnap) {
         self.places = snap.places.clone();
         self.removed = snap.removed.clone();
-        self.removed_index.clear();
+        self.removed_index = FrameMap::default();
         for key in &self.removed {
-            self.removed_index
-                .entry(key.workspace.clone())
-                .or_default()
-                .insert(key.package.clone());
+            self.removed_index.insert(key, ());
         }
         for (key, x, y) in &snap.positions {
             if let Some(frame) = self.frame_mut(key) {
@@ -1317,15 +1647,23 @@ impl CanvasStore {
     /// Returns a mutable reference to the stored frame record for `key`, if any.
     #[inline]
     pub fn frame_mut(&mut self, key: &AppKey) -> Option<&mut FrameRecord> {
-        let &idx = self.frame_index.get(&key.workspace)?.get(&key.package)?;
+        let &idx = self
+            .frame_index
+            .get(&key.workspace, &key.package, key.view.as_deref())?;
         self.frames.get_mut(idx)
     }
 
-    /// Returns canvas rectangles of all frames currently placed on the canvas (not removed).
-    pub fn active_rects(&self) -> Vec<CanvasRect> {
+    /// Returns canvas rectangles of all frames that share a canvas with `package` and were not
+    /// taken off it.
+    fn rects_beside(&self, workspace: &Path, package: &str) -> Vec<CanvasRect> {
+        let app = self.app_of(workspace, package);
         self.frames
             .iter()
-            .filter(|f| !self.is_removed_parts(&f.workspace, &f.package))
+            .filter(|f| match app {
+                Some(app) => app.holds(&f.workspace, &f.package),
+                None => self.app_of(&f.workspace, &f.package).is_none(),
+            })
+            .filter(|f| !self.is_removed_parts(&f.workspace, &f.package, f.view.as_deref()))
             .map(FrameRecord::canvas_rect)
             .collect()
     }
@@ -1347,14 +1685,11 @@ impl CanvasStore {
         } else {
             1.0
         };
-        let existing = self.active_rects();
+        let existing = self.rects_beside(&key.workspace, &key.package);
         let (x, y) = place_free_slot(&existing, frame_canvas_size(preset));
-        let idx = self.frames.len();
-        self.frame_index
-            .entry(key.workspace.clone())
-            .or_default()
-            .insert(key.package.clone(), idx);
+        self.frame_index.insert(key, self.frames.len());
         self.frames.push(FrameRecord {
+            view: key.view.clone(),
             design_system: None,
             release_target: None,
             workspace: key.workspace.clone(),
@@ -1374,6 +1709,10 @@ impl CanvasStore {
         let mut seen = HashSet::new();
         let mut groups: Vec<Vec<AppKey>> = self.places.sections.iter().map(|s| s.members.clone()).collect();
         groups.push(self.frames.iter().map(FrameRecord::key).collect());
+        // Frames of another canvas have places of their own.
+        for group in &mut groups {
+            group.retain(|k| self.shows(&k.workspace, &k.package));
+        }
         let mut top = SLOT_ORIGIN_Y;
         for group in groups {
             let keys: Vec<_> = group.into_iter().filter(|k| self.frame(k).is_some() && !self.is_removed(k) && seen.insert(k.clone())).collect();
@@ -1398,11 +1737,16 @@ impl CanvasStore {
 
     /// Places or moves `key` at snapped `(x, y)` with `preset` and `scale`, clearing any
     /// removed flag. Does not save.
-    pub fn place_frame_at(&mut self, key: &AppKey, x: f32, y: f32, preset: Preset, scale: f32) {
-        if let Some(pkgs) = self.removed_index.get_mut(&key.workspace) {
-            if pkgs.remove(&key.package) {
-                self.removed.retain(|k| k != key);
-            }
+    pub fn place_frame_at(
+        &mut self,
+        key: &AppKey,
+        x: f32,
+        y: f32,
+        preset: Preset,
+        scale: f32,
+    ) {
+        if self.removed_index.remove(key) {
+            self.removed.retain(|k| k != key);
         }
         let (sx, sy) = snap_point(x, y);
         let preset = preset.normalized_fixed();
@@ -1418,12 +1762,9 @@ impl CanvasStore {
             existing.scale = scale;
             existing.scale_locked = scale != 1.0;
         } else {
-            let idx = self.frames.len();
-            self.frame_index
-                .entry(key.workspace.clone())
-                .or_default()
-                .insert(key.package.clone(), idx);
+            self.frame_index.insert(key, self.frames.len());
             self.frames.push(FrameRecord {
+                view: key.view.clone(),
                 design_system: None,
                 release_target: None,
                 workspace: key.workspace.clone(),
@@ -1440,12 +1781,7 @@ impl CanvasStore {
     /// Hides `key` from the canvas without touching files on disk. Keeps its saved position
     /// so restoring it puts it back where it was. Clears selection if `key` was selected.
     pub fn remove_from_canvas(&mut self, key: &AppKey) {
-        let inserted = self
-            .removed_index
-            .entry(key.workspace.clone())
-            .or_default()
-            .insert(key.package.clone());
-        if inserted {
+        if self.removed_index.insert(key, ()) {
             self.removed.push(key.clone());
         }
         self.selection.retain(|k| k != key);
@@ -1456,10 +1792,8 @@ impl CanvasStore {
 
     /// Puts a removed app back on the canvas, creating a free-slot frame if none was saved.
     pub fn restore_to_canvas(&mut self, key: &AppKey) {
-        if let Some(pkgs) = self.removed_index.get_mut(&key.workspace) {
-            if pkgs.remove(&key.package) {
-                self.removed.retain(|k| k != key);
-            }
+        if self.removed_index.remove(key) {
+            self.removed.retain(|k| k != key);
         }
         self.ensure_frame(key, Preset::Small, 1.0);
     }
@@ -1492,9 +1826,13 @@ fn frame_cache_stem(cache_dir: &Path, key: &AppKey) -> PathBuf {
     material.extend_from_slice(key.workspace.to_string_lossy().as_bytes());
     material.push(0);
     material.extend_from_slice(key.package.as_bytes());
+    if let Some(view) = &key.view {
+        material.push(0);
+        material.extend_from_slice(view.as_bytes());
+    }
     let hash = fnv1a_64(&material);
     let slug: String = key
-        .package
+        .slug()
         .chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
@@ -1742,6 +2080,7 @@ mod tests {
             tier: Tier::Module,
             ok_dir: Some(PathBuf::from("/ok")),
             ok_has_host: hostable,
+            view: None,
         }
     }
 
@@ -1788,7 +2127,7 @@ mod tests {
             Section{name:"Two".into(),members:keys[1..3].to_vec()}];
         let before=store.layout_snapshot();
         store.arrange_sections();
-        let rects=store.active_rects();
+        let rects:Vec<_>=store.frames.iter().map(FrameRecord::canvas_rect).collect();
         assert_eq!(rects.len(),4);
         for (i,rect) in rects.iter().enumerate() {
             assert!(!rects[..i].iter().any(|r|rect.overlaps_with_gap(*r,0.)));
@@ -1940,6 +2279,7 @@ mod tests {
             release_target: None,
             workspace: PathBuf::from("/ws"),
             package: "alpha".into(),
+            view: None,
             x: 48.0,
             y: 48.0,
             preset: Preset::Small,
@@ -1952,6 +2292,7 @@ mod tests {
             release_target: None,
             workspace: PathBuf::from("/ws"),
             package: "beta".into(),
+            view: None,
             x: 80.0,
             y: 48.0,
             preset: Preset::Small,
@@ -1992,6 +2333,7 @@ mod tests {
             release_target: None,
             workspace: PathBuf::from("/ws"),
             package: "alpha".into(),
+            view: None,
             x: 48.0,
             y: 48.0,
             preset: Preset::Small,
@@ -2003,6 +2345,7 @@ mod tests {
             release_target: None,
             workspace: PathBuf::from("/ws"),
             package: "beta".into(),
+            view: None,
             x: 576.0,
             y: 48.0,
             preset: Preset::Small,
@@ -2104,14 +2447,18 @@ mod tests {
             target("meter", true),
         ];
         let existing: HashSet<String> = ["alpha".to_owned()].into_iter().collect();
-        let paired = pair_new_package(&targets, &existing).expect("paired");
-        assert_eq!(paired.package, "synth-pad");
+        let d = Discovery {
+            targets,
+            ..Default::default()
+        };
+        let paired = pair_new_package(&d, &existing).expect("paired");
+        assert_eq!(paired, "synth-pad");
 
         let all: HashSet<String> = ["alpha", "synth-pad", "meter"]
             .into_iter()
             .map(str::to_owned)
             .collect();
-        assert!(pair_new_package(&targets, &all).is_none());
+        assert!(pair_new_package(&d, &all).is_none());
     }
 
     #[test]
@@ -2172,6 +2519,63 @@ mod tests {
         assert!(recovered.frames.is_empty());
         assert!(dir.join("canvas.json.bad").is_file());
         assert!(!dir.join("canvas.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_canvases_keep_their_own_camera_and_selection() {
+        let dir = temp("app-canvases");
+        // A file from before apps had canvases loads as the shared canvas, and saves unchanged.
+        std::fs::write(
+            dir.join("canvas.json"),
+            r#"{"version":1,"camera":{"pan_x":8.0,"pan_y":0.0,"zoom":0.5},
+                "frames":[{"workspace":"/ws","package":"meter","x":48.0,"y":48.0}],
+                "selected":{"workspace":"/ws","package":"meter"}}"#,
+        )
+        .expect("old file");
+        let mut store = CanvasStore::load(&dir);
+        assert!(store.loaded_from_disk && store.apps.is_empty());
+        assert!(store.current_app().is_none());
+        let meter = AppKey::new("/ws", "meter");
+        assert_eq!(store.selected, Some(meter.clone()));
+        store.save().expect("save");
+        let text = std::fs::read_to_string(dir.join("canvas.json")).expect("read");
+        assert!(!text.contains("\"apps\"") && !text.contains("\"view\":"), "{text}");
+
+        let id = store.add_app("Rehearsal player");
+        let app = store.app_mut(&id).expect("app");
+        app.workspace = Some("/ws".into());
+        app.package = Some("rehearsal".into());
+        assert!(!store.shows(Path::new("/ws"), "rehearsal"), "not on the shared canvas");
+        store.show(Some(&id));
+        assert_eq!(store.selected, None);
+        assert!(store.shows(Path::new("/ws"), "rehearsal"));
+        assert!(!store.shows(Path::new("/ws"), "meter"));
+        let view = AppKey::of_view("/ws", "rehearsal", "setlist");
+        store.place_frame_at(&view, 0.0, 0.0, Preset::Medium, 1.0);
+        store.select_only(view.clone());
+        store.camera.zoom = 1.5;
+        store.places.views.push(SavedView {
+            name: "Up close".into(),
+            camera: store.camera,
+        });
+        store.save().expect("save");
+
+        let mut loaded = CanvasStore::load(&dir);
+        assert_eq!(loaded.current_app().map(|a| a.id.as_str()), Some(id.as_str()));
+        assert_eq!((loaded.camera.zoom, loaded.selected.clone()), (1.5, Some(view.clone())));
+        assert_eq!((loaded.selection_keys(), loaded.places.views.len()), (vec![view.clone()], 1));
+        loaded.show(None);
+        assert_eq!((loaded.camera.zoom, loaded.selected.clone()), (0.5, Some(meter.clone())));
+        assert_eq!((loaded.selection_keys(), loaded.places.views.len()), (vec![meter.clone()], 0));
+
+        // Arranging one canvas leaves the frames of the others where they are.
+        let at = |s: &CanvasStore, k: &AppKey| s.frame(k).map(|f| (f.x, f.y));
+        loaded.frame_mut(&meter).expect("frame").x = 900.0;
+        let before = at(&loaded, &view);
+        loaded.arrange_sections();
+        assert_eq!(at(&loaded, &view), before);
+        assert_eq!(at(&loaded, &meter), Some((SLOT_ORIGIN_X, SLOT_ORIGIN_Y)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
