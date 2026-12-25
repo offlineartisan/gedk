@@ -584,6 +584,9 @@ where
     for (name, value) in &spec.env_set {
         cmd.env(name, value);
     }
+    // `pre_exec` makes std fork instead of using `posix_spawn`. On macOS the forked child can
+    // crash before exec when several builds start at once, so inherited signals stay as they are.
+    #[cfg(not(target_os = "macos"))]
     unsafe {
         cmd.pre_exec(|| {
             for sig in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM] {
