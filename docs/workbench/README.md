@@ -31,15 +31,60 @@ With the [Audio Instruments suite](../../musicians/panels/playable/README.md) in
 
 Select **Write brief**. Describe who will use the app and what they need to do. The brief starts empty. The text never changes your design system or target. Use **Change design** and then **Change layout** to revisit either choice without losing the draft.
 
-Select **Review** or press **Ctrl+Enter** to check the brief and both choices. In Workbench, only **Build app** sends them to T3 Code. The new frame saves its design system and panel layout for later edits.
+Select **Review** or press **Ctrl+Enter** to check the brief and both choices. In Workbench, only **Build app** sends them to T3 Code. The new app saves its design system and panel layout for later edits.
 
 ## 4. Follow the build
 
-After **Build app**, the canvas centers the pending frame. It shows when the brief is sending, when the agent needs a reply and when Workbench is checking for the new app. Once the app appears, compilation and startup happen in the same frame. Use **App chat** for follow-ups. **New app** becomes available below the conversation when the agent and workspace check finish.
+**Build app** opens an empty canvas for the new app and centers a pending frame on it. The frame shows when the brief is sending, when the agent needs a reply and when Workbench is checking for the new app. Once the app appears, compilation and startup happen in its place. Use the chat for follow-ups. **New app** becomes available at the top of the chat when the agent and workspace check finish.
 
 If the brief fails to send, Chat keeps it in the composer. Select **T3 Code setup** in the pending frame to check the connection, then return to Chat and select **Send** to retry.
 
-When you reopen a saved canvas, Workbench fits the apps into view. Select a frame to run it. Named views are still available under **Canvas**.
+When you reopen a saved canvas, Workbench fits the apps into view. Nothing runs until you select a frame. Named views are still available under **Canvas**.
+
+## 5. Work on the app one view at a time
+
+The agent splits the app by moment of use, such as before, during and after a rehearsal, and writes that plan first. A small tool stays one view.
+
+Each planned view shows as a dashed frame that says when it is used, what it shows and what it leaves out. Arrows show how people get from one view to another. You can ask for a different plan while the views are being built, if your agent takes messages during a run. Otherwise, the chat says to wait until the run ends. A view takes the place of its dashed frame when it is ready.
+
+What you send depends on what is selected:
+
+| Selected | Above the message box | What the agent may change |
+| --- | --- | --- |
+| Nothing | **Editing the whole app** | Every view |
+| A view | **Editing** and the name of the view, on a filled bar | That view |
+| Several views | **Editing** and their names | Those views |
+
+Select a view by clicking it on the canvas or in the list in **Chat**. Drag across the canvas or hold **Shift** to select several. To go back to the whole app, select **×** on the bar or click the empty canvas. Each message you sent keeps a mark of what it was about.
+
+If a change to one view would also alter another, the agent asks first and marks the other view **would change too**. If a run changes files outside the view you selected, the chat says so when it ends.
+
+One view runs at a time. The others show a picture, which is taken again after the agent changes their code. Select a view to use it, pause it or change its preview size.
+
+The app menu at the top switches between app canvases and starts a new app. Apps you import, and apps made before this change, stay on **Shared canvas**.
+
+### Declare views yourself
+
+Add the views to the app's `Cargo.toml`. A view without `panel` shows as planned.
+
+```toml
+[package.metadata.workbench]
+title = "Rehearsal player"
+
+[[package.metadata.workbench.views]]
+id = "setlist"
+title = "Setlist"
+purpose = "Pick tonight's songs"
+when = "Before the band starts"
+shows = "Songs in order, their length and what is ready"
+leaves_out = "Transport and mixing"
+opens = [{ view = "rehearse", label = "Play" }]
+panel = "crate::views::setlist::Setlist"
+```
+
+`panel` names a type that implements `gedk::host::HostView`. The Workbench generates the module that hosts it, so the app does not export `gedk_module` for its views.
+
+To replay the whole flow with a scripted agent and save pictures of it, run `cargo run -p gedk-workbench --example workbench_shot -- <app-dir> <out-dir> --views`.
 
 ## Loading and agent feedback
 

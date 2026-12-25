@@ -63,7 +63,9 @@ Select **Choose design** to compare 20 audio plugin design systems or five deskt
 
 The [Audio Instruments suite](musicians/panels/playable/README.md) adds 45 playable examples. With the suite installed, choose a matching design and use **Open Spool**, **Open Voicing** or **Open Calltime** in the gallery.
 
-Select **Write brief** to describe your app. Select **Review** or press **Ctrl+Enter** to check your choices. You can go back without losing your draft. Only **Build app** sends the brief, design system and target to T3 Code. The new frame saves both choices for follow-up edits. [Try the setup wireframe](docs/workbench/new-product.html).
+Select **Write brief** to describe your app. Select **Review** or press **Ctrl+Enter** to check your choices. You can go back without losing your draft. Only **Build app** sends the brief, design system and target to T3 Code. The new app saves both choices for follow-up edits. [Try the setup wireframe](docs/workbench/new-product.html).
+
+Each new app opens on a canvas of its own. The agent decides how many views the app needs, and the canvas shows the plan before the views are built. Select a view to change only that view: the chat says **Editing** and its name above the message box. Click the empty canvas to edit the whole app again. [How views work](docs/workbench/README.md#5-work-on-the-app-one-view-at-a-time).
 
 Toggle **Tools** on the right to see Problems, Log and Inspect. It starts closed. **F8** opens Problems. Toggle **Chat** to free more canvas space, or press **N** on the canvas to focus it. Narrow windows show one panel at a time.
 

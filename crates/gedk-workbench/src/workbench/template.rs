@@ -26,6 +26,130 @@ For pending work, `activity_indicator("scan", "Scanning files").pattern(Activity
 Surgical edits: keep the target entry points intact  in `src/lib.rs`; register any new `src/<name>.rs` file with `pub mod <name>;` in `src/lib.rs`.
 Verify: run `cargo check --offline -p <name>` before finishing so the Workbench loads a clean build on the first frame."#;
 
+/// How an agent splits an app into views, declares them, and keeps a change to one view from
+/// spilling into the others. The Workbench reads the manifest keys and the `Option:` lines, so
+/// `project::parse_metadata` and `ui::workbench::scope` must agree with this text.
+pub const VIEW_RAIL: &str = r#"Every new app has a canvas of its own in the Workbench, and every view of the app is a frame on it. Decide how many views the app needs before you write code. This applies to new apps: leave an app that declares no views as it is unless you are asked to split it.
+
+**How to split**
+
+- Give each view one moment of use: what someone does before, during or after the main job. Someone should be able to say what a view is for in a few words.
+- Keep controls that are used together in the same view. Do not make someone switch views in the middle of one action.
+- Move setup, libraries and rarely used settings out of the view people look at while they work.
+- One view is the right answer for a small tool. Do not add views to look complete. Most apps need one to four.
+
+**Declare the plan first**
+
+Write every view into `<name>/Cargo.toml` before you build any of them. The Workbench draws each planned view on the canvas at once, so people can correct the plan while you work.
+
+```toml
+[lib]
+crate-type = ["rlib"]
+
+[package.metadata.workbench]
+title = "Rehearsal player"
+
+[[package.metadata.workbench.views]]
+id = "setlist"
+title = "Setlist"
+purpose = "Pick tonight's songs"
+when = "Before the band starts"
+shows = "Songs in order, their length and what is ready"
+leaves_out = "Transport and mixing"
+opens = [{ view = "rehearse", label = "Play" }]
+
+[[package.metadata.workbench.views]]
+id = "rehearse"
+title = "Rehearse"
+purpose = "Follow the song and loop a section"
+when = "While playing"
+shows = "The current section, the next one and the loop"
+leaves_out = "Editing sections"
+opens = [{ view = "setlist", label = "Done" }]
+```
+
+`id` is short kebab-case. `opens` lists the views someone can go to from this one, and `label` names the control that takes them there. Use this format for an app with one view too.
+
+**Then build one view at a time**
+
+1. Start with a crate that compiles: `<name>/Cargo.toml` with the plan, a `<name>/src/lib.rs` that holds only `window_options`, and the member in the workspace manifest. Design every view for the size `window_options` gives.
+2. Put each view in `src/views/<id>.rs` as a `HostView`. The crate stays a plain `rlib` and exports no entry point for its views, whatever another section says: the Workbench generates a host for each view.
+
+```rust
+// src/views/setlist.rs
+use gedk::host::{Edits, HostState, HostView};
+use gedk::prelude::*;
+
+pub struct Setlist {
+    state: HostState,
+    edits: Edits,
+    focus: FocusHandle,
+}
+
+impl HostView for Setlist {
+    fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            state: HostState::default(),
+            edits: Edits::default(),
+            focus: cx.focus_handle().tab_index(0),
+        }
+    }
+    fn state(&mut self) -> &mut HostState {
+        &mut self.state
+    }
+    fn edits(&self) -> &Edits {
+        &self.edits
+    }
+    fn edits_mut(&mut self) -> &mut Edits {
+        &mut self.edits
+    }
+}
+
+// Then `impl Render for Setlist`, as for any view.
+```
+
+3. When a view compiles, add `panel = "crate::views::<id>::<Type>"` to its entry. That is what makes it run on the canvas. Finish one view before you start the next.
+4. Each view runs in a process of its own on the canvas. Keep the shared model in `src/model.rs` with the same sample data for every view, and store what they share in one file.
+5. Last, add `src/app.rs` with an `AppView` that holds every view as an entity, shows one at a time and moves between them along `opens`. That is the app people run outside the Workbench. A view asks for another one with an event, which does nothing on the canvas:
+
+```rust
+// src/model.rs: a view asks to open another one.
+pub struct Open(pub &'static str);
+
+// src/views/setlist.rs, on its "Play" button:
+impl EventEmitter<Open> for Setlist {}
+button("play", "Play").on_click(cx.listener(|_, _, _, cx| cx.emit(Open("rehearse"))))
+
+// src/app.rs, in `AppView::new`, for each view:
+let setlist = cx.new_entity(Setlist::new);
+cx.subscribe(&setlist, |this, _, to: &Open, cx| this.go(to, cx)).detach();
+
+// src/lib.rs, beside `window_options`:
+pub fn create_app(app: &mut App) -> Entity<app::AppView> {
+    app.set_theme_family(ThemeFamily::Workbench);
+    let _ = app.load_bundled_fonts();
+    app.new_entity(app::AppView::new)
+}
+
+// src/main.rs
+fn main() -> gedk::platform::Result<()> {
+    gedk::run(rehearsal_player::window_options(), |cx| rehearsal_player::create_app(cx.app))
+}
+```
+
+If a message changes the plan while you build, update `Cargo.toml` first, then go on. In your first reply, say how you split the app and why, in two or three sentences. If one view is enough, say so.
+
+**Messages about one view**
+
+A message that starts with `[Editing view <id>: <title>]` is about that view only. Change its file and nothing that alters another view. A message that starts with `[Editing the whole app]` may change any view.
+
+If a change to one view would also alter another, stop before you edit and ask which views to change. Use your question tool when you have one, and name the views to change in the label of each option, such as "Setlist and Rehearse". Otherwise end your reply with one line per option and nothing after them:
+
+```text
+Option: Setlist and Rehearse | setlist, rehearse | Colours match in both views.
+Option: Only Setlist | setlist | Rehearse stays as it is.
+```"#;
+
 /// One discovered Workbench Cargo sandbox crate on disk.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SandboxEntry {
@@ -2566,6 +2690,7 @@ mod tests {
         assert_eq!(fs::read_to_string(ws.join("Cargo.lock")).unwrap(),"version = 4\n");
         let agents=fs::read_to_string(ws.join("AGENTS.md")).unwrap();
         assert!(agents.contains("pub fn create_app("));
+        assert!(agents.contains("[[package.metadata.workbench.views]]"));
         assert!(!agents.contains("fn gedk_module()") && !agents.contains("cdylib"));
         assert!(!fs::read_to_string(ws.join("Cargo.toml")).unwrap().contains("default-features = false"));
         fs::write(ws.join("Cargo.lock"),"# local").unwrap();
@@ -2574,7 +2699,8 @@ mod tests {
         let module=crate::workbench::canvas::RailsConfig {target_shape:crate::workbench::canvas::TargetShape::Module,..Default::default()};
         sync_agents_rails(&ws,&module.agents_md_block()).unwrap();
         let agents=fs::read_to_string(ws.join("AGENTS.md")).unwrap();
-        assert!(agents.contains("fn gedk_module()") && !agents.contains("pub fn create_app("));
+        assert!(agents.contains("fn gedk_module()") && !agents.contains("Target shape (`sandbox`)"));
+        assert!(agents.contains("[[package.metadata.workbench.views]]"));
     }
 
     #[test]
@@ -2586,7 +2712,7 @@ mod tests {
         let target=crate::workbench::project::Target {
             package:"panel".into(),lib_name:"panel".into(),manifest,
             tier:crate::workbench::project::Tier::Sandbox {root:"crate::create_app".into()},
-            ok_dir:Some(dir.path().join("kit")),ok_has_host:true,
+            ok_dir:Some(dir.path().join("kit")),ok_has_host:true,view:None,
         };
         let (copy,name)=duplicate_sandbox(&dir.path().join("copies"),&target,&ok).unwrap();
         assert!(name.starts_with("panel-copy-"));

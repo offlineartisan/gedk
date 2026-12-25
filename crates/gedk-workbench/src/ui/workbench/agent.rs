@@ -182,12 +182,44 @@ impl Agents {
         ok_dir: Option<PathBuf>,
         cx: &mut App,
     ) -> Entity<FixHereController> {
-        let key = (workspace_root, app_name);
+        let key = (workspace_root, app_name.clone());
+        self.controller(key, app_name, ok_dir, cx)
+    }
+
+    /// Returns the conversation of app canvas `id`, creating it when missing.
+    pub(super) fn controller_for_canvas(
+        &mut self,
+        workspace_root: PathBuf,
+        id: &str,
+        ok_dir: Option<PathBuf>,
+        cx: &mut App,
+    ) -> Entity<FixHereController> {
+        let key = (workspace_root, canvas_key(id));
+        self.controller(key, "Workbench".to_owned(), ok_dir, cx)
+    }
+
+    /// Returns the conversation of app canvas `id`, if it was opened.
+    pub(super) fn canvas_controller(
+        &self,
+        workspace_root: &Path,
+        id: &str,
+    ) -> Option<Entity<FixHereController>> {
+        let key = (workspace_root.to_path_buf(), canvas_key(id));
+        self.controllers.get(&key).cloned()
+    }
+
+    fn controller(
+        &mut self,
+        key: (PathBuf, String),
+        app_name: String,
+        ok_dir: Option<PathBuf>,
+        cx: &mut App,
+    ) -> Entity<FixHereController> {
         if let Some(c) = self.controllers.get(&key) {
             return c.clone();
         }
         let snapshot = Rc::clone(&self.snapshot);
-        let cfg = FixHereConfig::for_t3_code(key.1.clone(), key.0.clone())
+        let cfg = FixHereConfig::for_t3_code(app_name, key.0.clone())
             .vendored_gedk(ok_dir)
             .default_use_worktree(false)
             .transport(Arc::clone(&self.transport))
@@ -203,6 +235,11 @@ impl Agents {
         append_rails_context_rows(rails, &mut rows, view.diagnostics);
         *self.snapshot.borrow_mut() = rows;
     }
+}
+
+/// The key of an app canvas's conversation. A package name cannot hold a space.
+fn canvas_key(id: &str) -> String {
+    format!("canvas {id}")
 }
 
 /// Returns the last path component of `p`, or the whole path when it has none.
@@ -223,6 +260,9 @@ pub(super) fn context_rows(view: &CoreView<'_>) -> Vec<(String, String)> {
     }
     if let Some(t) = view.target {
         row("Crate", format!("{} ({})", t.package, t.manifest.display()));
+        if let Some(view) = &t.view {
+            row("View", view.clone());
+        }
     }
     if let Some(m) = &s.module {
         row("Module", format!("{} {}", m.name, m.version));
@@ -443,7 +483,7 @@ pub(super) fn save_cache_frame_sync(cache_dir: &Path, key: &AppKey, frame: &Rgba
     if let Err(e) = canvas::save_cached_qoi_tiers(cache_dir, key, w, h, &pixels) {
         eprintln!(
             "btv-app: could not cache workbench frame for {}: {e}",
-            key.package
+            key.slug()
         );
     }
 }
@@ -469,18 +509,18 @@ pub(super) fn new_app_target_with_rails(
     let label = NEW_APP_LABEL.to_owned();
     let (desc, goal, discovery) = match rails.target_shape {
         TargetShape::Module => (
-            "Add a new gedk module to this workspace as its AGENTS.md describes.".to_owned(),
-            "Create a new gedk module in this workspace as its AGENTS.md describes."
+            "Add a new gedk app to this workspace as its AGENTS.md describes.".to_owned(),
+            "Create a new gedk app in this workspace as its AGENTS.md describes. First decide how many views it needs and how they connect (`Plan the views`), declare them in the member's Cargo.toml, then build one view at a time."
                 .to_owned(),
-            "Once the new member is added to [workspace] members in Cargo.toml, the Workbench picks it up, builds it, and opens it in this frame automatically."
+            "The app has an empty canvas of its own. Once the new member is in [workspace] members, the Workbench draws every declared view on it, and runs a view as soon as its `panel` is set."
                 .to_owned(),
         ),
         TargetShape::Sandbox => (
             "Add a new gedk Cargo sandbox crate (`create_app(app: &mut App)`) to this workspace as its AGENTS.md describes."
                 .to_owned(),
-            "Create a new gedk sandbox app (`src/lib.rs` exporting `window_options()` and `create_app(app: &mut App) -> Entity<app::AppView>`, `src/app.rs`, `src/main.rs`) in this workspace following AGENTS.md."
+            "Create a new gedk app in this workspace following AGENTS.md. First decide how many views it needs and how they connect (`Plan the views`), declare them in the member's Cargo.toml, then build one view at a time. Last, join them into the app people run outside the Workbench (`src/lib.rs` exporting `window_options()` and `create_app(app: &mut App) -> Entity<app::AppView>`, `src/app.rs`, `src/main.rs`)."
                 .to_owned(),
-            "Once the new sandbox member is added to [workspace] members in Cargo.toml, the Workbench auto-detects `create_app`, compiles an adapter, and runs it interactively on the canvas."
+            "The app has an empty canvas of its own. Once the new member is in [workspace] members, the Workbench draws every declared view on it, and runs a view as soon as its `panel` is set."
                 .to_owned(),
         ),
     };
@@ -744,6 +784,7 @@ mod tests {
                     tier: Tier::Module,
                     ok_dir: Some(PathBuf::from("/src/godot-platform-rs")),
                     ok_has_host: true,
+                    view: None,
                 },
                 build: BuildStatus {
                     last: Some(BuildSummary {

@@ -19,13 +19,15 @@ use gedk::platform::{key_name_to_keycode, Modifiers};
 use gedk::prelude::*;
 use gedk::{AnyElement, ImageSource, ScrollDelta};
 
-use super::{palette, FixHereThreadState, GhostPhase, Workbench};
+use super::links::Link;
+use super::protocol::ViewState;
+use super::{chat, chat_view, palette, FixHereThreadState, GhostPhase, Workbench};
 use crate::ui::css::{self, Ty};
 use crate::ui::theme::DeskPalette;
 use crate::workbench::canvas::{
     self, AppKey, Camera, CanvasHit, FrameRecord, FrameScreenRects, ScreenRect,
 };
-use crate::workbench::project::Preset;
+use crate::workbench::project::{Preset, ViewSpec};
 use crate::workbench::session::RunState;
 use crate::workbench::surface;
 use crate::workbench::wire::{kind, mods, WireEvent, MAX_KEY_BYTES};
@@ -398,6 +400,10 @@ fn to_local(pos: Point<Pixels>, origin: Point<Pixels>) -> (f32, f32) {
 
 impl Workbench {
     fn send_input(&mut self, e: WireEvent) {
+        // A selected view that is still planned must not pass input to the one open before it.
+        if self.opened != self.canvas.selected {
+            return;
+        }
         if let Some(core) = self.core.as_mut() {
             core.input(e);
         }
@@ -437,31 +443,32 @@ impl Workbench {
         Some((frame.key(), label))
     }
 
-    /// Visits every visible (discovered, hostable, non-removed) frame record without cloning
-    /// `AppKey`s or `FrameRecord`s.
+    /// Visits every frame record on the canvas being shown (discovered, and hostable or planned,
+    /// and not taken off it) without cloning `AppKey`s or `FrameRecord`s.
     pub(super) fn visible_frame_refs(&self) -> Vec<&FrameRecord> {
-        let mut seen: std::collections::HashSet<(&std::path::Path, &str)> =
-            std::collections::HashSet::with_capacity(self.canvas.frames.len());
+        let mut seen = std::collections::HashSet::with_capacity(self.canvas.frames.len());
         let mut out = Vec::with_capacity(self.canvas.frames.len());
+        let mut visit = |ws, pkg, view| {
+            if !self.canvas.shows(ws, pkg)
+                || !seen.insert((ws, pkg, view))
+                || self.canvas.is_removed_parts(ws, pkg, view)
+            {
+                return;
+            }
+            out.extend(self.canvas.frame_by_parts(ws, pkg, view));
+        };
         for slot in &self.projects.slots {
             let Some(d) = slot.current.as_ref() else {
                 continue;
             };
             let ws = d.workspace_root.as_path();
-            for t in &d.targets {
-                if !t.ok_has_host {
-                    continue;
+            for app in &d.apps {
+                for view in &app.views {
+                    visit(ws, app.package.as_str(), Some(view.id.as_str()));
                 }
-                let pkg = t.package.as_str();
-                if !seen.insert((ws, pkg)) {
-                    continue;
-                }
-                if self.canvas.is_removed_parts(ws, pkg) {
-                    continue;
-                }
-                if let Some(rec) = self.canvas.frame_by_parts(ws, pkg) {
-                    out.push(rec);
-                }
+            }
+            for t in d.targets.iter().filter(|t| t.ok_has_host) {
+                visit(ws, t.package.as_str(), t.view.as_deref());
             }
         }
         out
@@ -478,7 +485,19 @@ impl Workbench {
             return CanvasHit::Empty;
         }
         let refs = self.visible_frame_refs();
-        let ghost_pos = self.ghost.as_ref().filter(|g| canvas::frame_screen_rects(g.pos.0,g.pos.1,Preset::for_target(self.chat.release),self.canvas.camera).outer.contains(local)).map(|g| g.pos);
+        let ghost_pos = self
+            .shown_ghost()
+            .filter(|g| {
+                canvas::frame_screen_rects(
+                    g.pos.0,
+                    g.pos.1,
+                    self.placeholder_preset(),
+                    self.canvas.camera,
+                )
+                .outer
+                .contains(local)
+            })
+            .map(|g| g.pos);
         canvas::hit_test(
             local,
             &refs,
@@ -1362,7 +1381,6 @@ fn grid_dots(bounds: Bounds<Pixels>, camera: Camera) -> Vec<gedk::platform::Rect
     rects
 }
 
-/// Paints four accent corner brackets outside `outer` (2 px thick, 10 px arms, 6 px off).
 pub(super) fn paint_outline(
     window: &mut Window,
     origin: Point<Pixels>,
@@ -1423,7 +1441,15 @@ fn paint_marquee(
     }
 }
 
-fn paint_brackets(window: &mut Window, origin: Point<Pixels>, outer: ScreenRect, color: Rgba) {
+/// Paints four accent corner brackets outside `outer` (2 px thick, 10 px arms, 6 px off).
+/// Dotted ones mark a view that a change would reach, which is not the one being edited.
+fn paint_brackets(
+    window: &mut Window,
+    origin: Point<Pixels>,
+    outer: ScreenRect,
+    dotted: bool,
+    color: Rgba,
+) {
     let x0 = origin.x.0 + outer.x - BRACKET_OFFSET;
     let y0 = origin.y.0 + outer.y - BRACKET_OFFSET;
     let x1 = origin.x.0 + outer.right() + BRACKET_OFFSET;
@@ -1446,10 +1472,21 @@ fn paint_brackets(window: &mut Window, origin: Point<Pixels>, outer: ScreenRect,
         (x1 - t, y1 - a, t, a),
     ];
     for (x, y, w, h) in bars {
-        window.paint_quad(fill(
-            Bounds::new(point(px(x), px(y)), Size::new(px(w), px(h))),
-            color,
-        ));
+        let mut quad = |x: f32, y: f32, w: f32, h: f32| {
+            window.paint_quad(fill(
+                Bounds::new(point(px(x), px(y)), Size::new(px(w), px(h))),
+                color,
+            ));
+        };
+        if dotted {
+            for step in 0..(w.max(h) / (2. * t)) as usize {
+                let at = step as f32 * 2. * t;
+                let (dx, dy) = if w > h { (at, 0.) } else { (0., at) };
+                quad(x + dx, y + dy, t, t);
+            }
+        } else {
+            quad(x, y, w, h);
+        }
     }
 }
 
@@ -1622,7 +1659,14 @@ fn render_frame(
 ) -> AnyElement {
     let compact_title = rects.title_bar.h < 14.0;
     let view = wb.view();
-    let building = is_selected && view.build.running;
+    let key = frame.key();
+    let title = wb.title_of(&key);
+    // How a declared view stands in the agent's work. `Ready` leaves the word to what it runs.
+    let app_state = wb.view_spec(&key).map(|spec| wb.view_state(spec, cx));
+    let told = app_state.filter(|s| {
+        !matches!(s, ViewState::Ready | ViewState::Updating) && !(is_selected && *s == ViewState::Failed)
+    });
+    let building = (is_selected && view.build.running) || told == Some(ViewState::Building);
     let stopped = is_selected && matches!(view.session.run, RunState::Stopped { .. });
 
     let (mark_color, state_phrase, state_color, empty_status) = if is_selected {
@@ -1637,6 +1681,26 @@ fn render_frame(
             "Click to run.".to_owned(),
         )
     };
+
+    let (mark_color, state_phrase, state_color) = match (told, app_state) {
+        (Some(state), _) => {
+            let color = chat_view::state_color(state, p);
+            (color, state.label().to_owned(), color)
+        }
+        (None, Some(state)) if !is_selected => (
+            chat_view::state_color(state, p),
+            state.label().to_owned(),
+            p.ink_muted,
+        ),
+        _ => (mark_color, state_phrase, state_color),
+    };
+    let empty_status = match app_state {
+        Some(ViewState::Updating) if !is_selected => "Building…".to_owned(),
+        Some(ViewState::Failed) if !is_selected => "This view did not build.".to_owned(),
+        _ => empty_status,
+    };
+    // On an app's own canvas a held picture is the view, not a stand-in for it.
+    let rest = if app_state.is_some() { 1.0 } else { 0.85 };
 
     let (picture, pic_dims, opacity) = if is_selected {
         if let Some(src) = surface::image_source().filter(|_| wb.has_live_core()) {
@@ -1665,10 +1729,10 @@ fn render_frame(
                 pixels: std::sync::Arc::clone(&held.pixels),
             }),
             Some(dims),
-            0.85,
+            rest,
         )
     } else {
-        (None, None, 0.85)
+        (None, None, rest)
     };
 
     let title_bar = if compact_title {
@@ -1723,8 +1787,12 @@ fn render_frame(
             )
             .child(div().flex_1().min_w(px(0.0)).child(css::ellipsized(
                 TITLE_TY.bold(),
-                if is_selected { p.ink } else { p.ink_dim },
-                frame.package.clone(),
+                if is_selected || app_state.is_some() {
+                    p.ink
+                } else {
+                    p.ink_dim
+                },
+                title.clone(),
             )))
             .when_some(beam_badge, |d, (label, color)| {
                 d.child(
@@ -1739,8 +1807,8 @@ fn render_frame(
                         .child(css::line(STATE_TY, color, label)),
                 )
             })
-            .when(rects.title_bar.w >= 380.0, |d| {
-                let node_badge = crate::workbench::node_bus::node_name(&frame.package);
+            .when(rects.title_bar.w >= 380.0 && app_state.is_none(), |d| {
+                let node_badge = crate::workbench::node_bus::node_name(&key.slug());
                 d.child(
                     div()
                         .flex_shrink_0()
@@ -1816,7 +1884,7 @@ fn render_frame(
     if let Some(pick) = wb
         .context_menu
         .as_ref()
-        .filter(|m| m.key.workspace == frame.workspace && m.key.package == frame.package)
+        .filter(|m| frame.is(&m.key))
         .and_then(|m| m.pick.as_ref())
     {
         if let Some(hit) = &pick.hit {
@@ -1862,7 +1930,7 @@ fn render_frame(
     }
 
     let mut outer = div()
-        .id(format!("workbench-frame-{}", frame.package))
+        .id(format!("workbench-frame-{}", key.slug()))
         .absolute()
         .left(px(rects.outer.x))
         .top(px(rects.outer.y))
@@ -1871,14 +1939,17 @@ fn render_frame(
         .flex()
         .flex_col()
         .border_1()
-        .border_color(if in_selection {
-            p.border_strong
-        } else {
-            p.border
+        .border_color(match (in_selection, app_state) {
+            (true, Some(_)) => p.accent,
+            (true, None) => p.border_strong,
+            (false, _) => p.border,
         })
         .overflow_hidden()
         .a11y_role(AccessibilityRole::Region)
-        .a11y_name(format!("{} frame", frame.package))
+        .a11y_name(match app_state {
+            Some(_) => format!("{title} view"),
+            None => format!("{title} frame"),
+        })
         .a11y_selected(in_selection)
         .child(title_bar)
         .child(content);
@@ -1918,6 +1989,100 @@ fn render_frame(
     outer.into_any_element()
 }
 
+/// Draws a view that is planned but not built: what it will be for, so the plan can be read,
+/// and corrected, on the canvas.
+fn render_planned(
+    wb: &Workbench,
+    frame: &FrameRecord,
+    spec: &ViewSpec,
+    rects: FrameScreenRects,
+    is_selected: bool,
+    p: DeskPalette,
+    cx: &App,
+) -> AnyElement {
+    let state = wb.view_state(spec, cx);
+    let color = chat_view::state_color(state, p);
+    let wide = rects.content.w >= 180.0;
+    let title_bar = div()
+        .h(px(rects.title_bar.h))
+        .w_full()
+        .flex_shrink_0()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(8.0))
+        .border_b_1()
+        .border_dashed()
+        .border_color(p.border_strong)
+        .cursor(gedk::platform::CursorShape::Move)
+        .when(rects.title_bar.h >= 14.0, |d| {
+            d.child(div().flex_1().min_w(px(0.0)).child(css::ellipsized(
+                TITLE_TY.bold(),
+                p.ink,
+                spec.title.clone(),
+            )))
+            .when(wide, |d| {
+                d.child(css::line(STATE_TY, color, state.label()).flex_shrink_0())
+            })
+        });
+    let mut body = div()
+        .flex_1()
+        .min_h(px(0.0))
+        .w_full()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .gap(px(9.0))
+        .p(px(14.0));
+    if wide {
+        body = body.when(!spec.purpose.is_empty(), |d| {
+            d.child(css::text(BODY_TY, p.ink, spec.purpose.clone()))
+        });
+        // The details need room; below this only the purpose reads.
+        if rects.content.w >= 260.0 && rects.content.h >= 170.0 {
+            for (name, value) in [
+                ("When", &spec.when),
+                ("Shows", &spec.shows),
+                ("Leaves out", &spec.leaves_out),
+            ] {
+                if !value.is_empty() {
+                    body = body.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_shrink_0()
+                            .child(css::line(SMALL_TY.bold(), p.ink_muted, name))
+                            .child(css::text(SMALL_TY, p.ink_dim, value.clone())),
+                    );
+                }
+            }
+        }
+    }
+    div()
+        .id(format!("workbench-frame-{}", frame.key().slug()))
+        .absolute()
+        .left(px(rects.outer.x))
+        .top(px(rects.outer.y))
+        .w(px(rects.outer.w))
+        .h(px(rects.outer.h))
+        .flex()
+        .flex_col()
+        .bg(crate::ui::adw::alpha(p.surface, 0.72))
+        .border_1()
+        .border_dashed()
+        .border_color(if is_selected { p.accent } else { p.ink_dim })
+        .overflow_hidden()
+        .a11y_role(AccessibilityRole::Region)
+        .a11y_name(format!("{} view, planned", spec.title))
+        .child(title_bar)
+        .when(state == ViewState::Building, |d| {
+            d.child(div().flex_shrink_0().w_full().h(px(2.0)).bg(p.accent))
+        })
+        .child(body)
+        .into_any_element()
+}
+
 fn ghost_button(
     id: &'static str,
     name: &'static str,
@@ -1942,7 +2107,7 @@ fn render_ghost(
     p: DeskPalette,
     cx: &mut Context<Workbench>,
 ) -> Option<AnyElement> {
-    let ghost = wb.ghost.as_ref()?;
+    let ghost = wb.shown_ghost()?;
     let chat_open = wb.chat.open;
     let controller = ghost.controller.read(cx);
     let unsent = controller.thread_id().is_none()
@@ -2077,7 +2242,7 @@ fn render_ghost(
                         "Dismiss",
                         p,
                         cx.listener(|this: &mut Workbench, _, _, cx| {
-                            this.dismiss_pending_frame();
+                            this.discard_build();
                             cx.notify();
                         }),
                     )),
@@ -2263,7 +2428,7 @@ fn render_context_menu(
             Some(name) => format!("{} · {name}", hit.role),
             None => hit.role.clone(),
         },
-        None => format!("{} · {:.0}, {:.0}", ctx.key.package, pick.at.0, pick.at.1),
+        None => format!("{} · {:.0}, {:.0}", wb.title_of(&ctx.key), pick.at.0, pick.at.1),
     });
     let est_height = 208.0
         + if remove_count > 1 { 98. } else { 0. }
@@ -2465,6 +2630,54 @@ fn render_context_menu(
     ]
 }
 
+/// Returns the arrows between the views of the app being shown.
+fn view_links(wb: &Workbench, camera: Camera) -> Vec<Link> {
+    let Some(plan) = wb.current_plan() else {
+        return Vec::new();
+    };
+    let frames = wb.visible_frame_refs();
+    let outer = |id: &str| {
+        let f = frames.iter().find(|f| f.view.as_deref() == Some(id))?;
+        Some(canvas::frame_screen_rects(f.x, f.y, f.preset, camera).outer)
+    };
+    let mut links = Vec::new();
+    for view in &plan.views {
+        for link in &view.opens {
+            let (Some(from), Some(to)) = (outer(&view.id), outer(&link.view)) else {
+                continue;
+            };
+            let planned = view.panel.is_none()
+                || plan.view(&link.view).is_none_or(|v| v.panel.is_none());
+            links.extend(Link::between(from, to, link.label.clone(), planned));
+        }
+    }
+    links
+}
+
+fn render_link_label(link: &Link, p: DeskPalette) -> AnyElement {
+    const H: f32 = 18.0;
+    // Mono text is close enough to one width per character to center it without measuring.
+    let wide = link.label.chars().count() as f32 * STATE_TY.mono_advance() + 10.0;
+    let w = wide.min(link.room - 12.0);
+    div()
+        .absolute()
+        .left(px(link.label_at.0 - w * 0.5))
+        .top(px(link.label_at.1 - H * 0.5))
+        .w(px(w))
+        .h(px(H))
+        .px(px(3.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(p.ground)
+        .child(css::ellipsized(
+            STATE_TY,
+            if link.planned { p.ink_muted } else { p.ink_dim },
+            link.label.clone(),
+        ))
+        .into_any_element()
+}
+
 /// Draws the Workbench canvas (or the unsupported platform notice).
 pub(super) fn render(
     wb: &mut Workbench,
@@ -2498,10 +2711,20 @@ pub(super) fn render(
 
     let mut frame_rects: Vec<(FrameRecord, FrameScreenRects, bool, bool)> = Vec::new();
     let mut checker_rects: Vec<ScreenRect> = Vec::new();
-    let mut bracket_rects: Vec<ScreenRect> = Vec::new();
+    // Each with whether it is dotted.
+    let mut bracket_rects: Vec<(ScreenRect, bool)> = Vec::new();
     let mut hover_rect: Option<ScreenRect> = None;
     let mut union_rect: Option<ScreenRect> = None;
     let empty_canvas: bool;
+    let affected = match (wb.chat.controller(), wb.current_plan()) {
+        (Some(c), plan @ Some(_)) => chat::affected_views(c.read(cx), plan),
+        _ => Vec::new(),
+    };
+    let links = if wb.chat.previewing() {
+        Vec::new()
+    } else {
+        view_links(wb, camera)
+    };
 
     // Unselected frames first, selected frames on top, primary last. Only clone frames that
     // intersect the viewport.
@@ -2511,7 +2734,7 @@ pub(super) fn render(
         } else {
             wb.visible_frame_refs()
         };
-        empty_canvas = visible.is_empty() && wb.ghost.is_none();
+        empty_canvas = visible.is_empty() && wb.shown_ghost().is_none();
         let mut selected_frames: Vec<&FrameRecord> = Vec::new();
         let mut primary_frame: Option<&FrameRecord> = None;
         for &frame in &visible {
@@ -2530,12 +2753,15 @@ pub(super) fn render(
             if vp.0 > 0.0 && vp.1 > 0.0 && !rects.outer.intersects_viewport(vp, 32.0) {
                 continue;
             }
+            if frame.view.as_ref().is_some_and(|v| affected.contains(v)) {
+                bracket_rects.push((rects.outer, true));
+            }
             frame_rects.push((frame.clone(), rects, false, false));
         }
         for frame in selected_frames {
             let rects = canvas::frame_screen_rects(frame.x, frame.y, frame.preset, camera);
             if vp.0 <= 0.0 || vp.1 <= 0.0 || rects.outer.intersects_viewport(vp, 32.0) {
-                bracket_rects.push(rects.outer);
+                bracket_rects.push((rects.outer, false));
                 frame_rects.push((frame.clone(), rects, false, true));
             }
         }
@@ -2547,7 +2773,7 @@ pub(super) fn render(
                 {
                     checker_rects.push(rects.content);
                 }
-                bracket_rects.push(rects.outer);
+                bracket_rects.push((rects.outer, false));
                 frame_rects.push((frame.clone(), rects, true, true));
             }
         }
@@ -2590,11 +2816,12 @@ pub(super) fn render(
     }
 
     let ghost_rects = wb
-        .ghost
-        .as_ref()
-        .map(|g| canvas::frame_screen_rects(g.pos.0, g.pos.1, Preset::for_target(wb.chat.release), camera));
+        .shown_ghost()
+        .map(|g| {
+            canvas::frame_screen_rects(g.pos.0, g.pos.1, wb.placeholder_preset(), camera)
+        });
     if let Some(gr) = ghost_rects {
-        bracket_rects.push(gr.outer);
+        bracket_rects.push((gr.outer, false));
     }
 
     let align_guides = wb.preview.align_guides.clone();
@@ -2611,6 +2838,12 @@ pub(super) fn render(
     let size_cell = Rc::clone(&wb.preview.pane);
     let bounds_cell = Rc::clone(&wb.preview.bounds);
     let dot_color = crate::ui::adw::alpha(p.ink_muted, 0.28);
+    let (link_color, planned_color) = (p.ink_dim, p.ink_muted);
+    let link_labels: Vec<AnyElement> = links
+        .iter()
+        .filter(|link| !link.label.is_empty() && link.room >= 40.0)
+        .map(|link| render_link_label(link, p))
+        .collect();
     let checker_colors = (crate::ui::adw::alpha(p.ink, 0.10), p.rail);
 
     let bg_canvas = canvas(move |bounds, window, _| {
@@ -2627,6 +2860,10 @@ pub(super) fn render(
                     Size::new(px(cr.w), px(cr.h)),
                 );
                 paint_checker(win, rect, checker_colors.0, checker_colors.1);
+            }
+            for link in &links {
+                let color = if link.planned { planned_color } else { link_color };
+                link.paint(win, bounds.origin, color);
             }
         });
     })
@@ -2672,8 +2909,8 @@ pub(super) fn render(
             if let Some(u) = union_rect {
                 paint_outline(win, bounds.origin, u, accent);
             }
-            for r in &bracket_rects {
-                paint_brackets(win, bounds.origin, *r, accent);
+            for (rect, dotted) in &bracket_rects {
+                paint_brackets(win, bounds.origin, *rect, *dotted, accent);
             }
             if let Some(m) = marquee_rect {
                 paint_marquee(win, bounds.origin, m, accent, marquee_fill);
@@ -2700,16 +2937,20 @@ pub(super) fn render(
         .iter()
         .zip(resolved_pics)
         .map(|((frame, rects, is_primary, in_selection), held_pic)| {
-            render_frame(
-                wb,
-                frame,
-                *rects,
-                *is_primary,
-                *in_selection,
-                held_pic,
-                p,
-                cx,
-            )
+            let planned = wb.view_spec(&frame.key()).filter(|v| v.panel.is_none());
+            match planned {
+                Some(spec) => render_planned(wb, frame, spec, *rects, *in_selection, p, cx),
+                None => render_frame(
+                    wb,
+                    frame,
+                    *rects,
+                    *is_primary,
+                    *in_selection,
+                    held_pic,
+                    p,
+                    cx,
+                ),
+            }
         })
         .collect();
     let ghost_el = ghost_rects.and_then(|gr| render_ghost(wb, gr, p, cx));
@@ -2874,6 +3115,7 @@ pub(super) fn render(
         .children(outlines)
         .children(frame_elements)
         .children(labels)
+        .children(link_labels)
         .when_some(ghost_el, |d, g| d.child(g))
         .child(brackets_canvas)
         .children(canvas_overlays)

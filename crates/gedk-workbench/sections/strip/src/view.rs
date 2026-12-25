@@ -11,6 +11,35 @@ pub const STRIP_H: f32 = 40.0;
 pub const RUN_W: f32 = 304.0;
 pub const RUN_H: f32 = 28.0;
 const LABEL: Ty = Ty::mono_ui(12., 1.5);
+/// The most room the names of an app and its view take.
+const APP_NAME_W: f32 = 180.;
+const VIEW_NAME_W: f32 = 160.;
+
+/// Returns the app and view names the strip has room for. Below these widths the controls need
+/// all of it, and the chat names both anyway.
+fn names(model: &StripModel) -> (&str, Option<&str>) {
+    let needs = if model.has_selected && model.single_row {
+        1280.
+    } else {
+        900.
+    };
+    if model.width < needs {
+        return ("Apps", None);
+    }
+    (
+        model.app_name.as_deref().unwrap_or("Apps"),
+        model.editing.as_deref(),
+    )
+}
+
+/// Returns how much wider the names make the strip than a button that just says "Apps".
+#[allow(dead_code)]
+pub fn names_width(model: &StripModel) -> f32 {
+    let wide = |s: &str| s.chars().count() as f32 * LABEL.mono_advance();
+    let (app, view) = names(model);
+    (wide(app).min(APP_NAME_W) - wide("Apps")).max(0.)
+        + view.map_or(0., |v| wide(v).min(VIEW_NAME_W) + 24.)
+}
 
 const CHAT_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M1 1h14v1H1zM1 14h14v1H1zM1 2h1v12H1zM14 2h1v12h-1zM3 3h3v10H3z"/></svg>"#;
 const TOOLS_ICON: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill-rule="evenodd" d="M1 1h14v1H1zM1 14h14v1H1zM1 2h1v12H1zM14 2h1v12h-1zM10 3h3v10h-3z"/></svg>"#;
@@ -122,6 +151,7 @@ pub fn render(
     run_slot_cell: Option<Rc<Cell<Option<(f32, f32)>>>>,
 ) -> Div {
     let menu = model.menu;
+    let (app_name, view_name) = names(model);
     let chat_btn = panel_toggle(true, model.chat_open, p, emit);
     let tools_btn = panel_toggle(false, model.tools_open, p, emit)
         .when(!model.tools_open && model.errors > 0, |d| {
@@ -165,7 +195,11 @@ pub fn render(
     .when(menu == Some(StripMenu::Apps), |d| d.bg(p.surface_selected))
     .hover(move |s| s.bg(p.surface_hover))
     .focus(move |s| s.bg(p.surface_hover))
-    .child(css::line(LABEL.bold(), p.ink, "Apps"))
+    .child(
+        div()
+            .max_w(px(APP_NAME_W))
+            .child(css::ellipsized(LABEL.bold(), p.ink, app_name)),
+    )
     .child(css::icon16(css::ICON_PAN_DOWN, p.ink_dim));
 
     let mut strip = div()
@@ -184,6 +218,15 @@ pub fn render(
         .child(chat_btn)
         .child(actions_btn)
         .child(apps_btn)
+        .when_some(view_name.map(str::to_owned), |d, view| {
+            d.child(css::line(LABEL, p.ink_muted, "/").flex_shrink_0())
+                .child(
+                    div()
+                        .max_w(px(VIEW_NAME_W))
+                        .flex_shrink_0()
+                        .child(css::ellipsized(LABEL.bold(), p.accent, view)),
+                )
+        })
         .child(
             div()
                 .flex_1()

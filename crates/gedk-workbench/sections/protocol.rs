@@ -132,14 +132,117 @@ pub enum ChatRole {
     System,
 }
 
+/// Where each view sits on its canvas, as `(column, row)`, with the ones that may change lit.
+pub type MapCells = Vec<(usize, usize, bool)>;
+
+/// The part of an app a message is about.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatScope {
+    /// The views that may change, by id. Empty means the whole app.
+    pub views: Vec<String>,
+    /// "Rehearse", "Setlist and Parts" or "Whole app".
+    pub label: String,
+    pub map: MapCells,
+}
+
+/// How a view stands while the agent works, as the chat and its frame show it.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ViewState {
+    /// Planned, after the one being built.
+    Queued,
+    /// Being built or changed.
+    Building,
+    /// Outside what the running change may touch.
+    Unchanged,
+    /// Its code did not build or run.
+    Failed,
+    /// Outside the last change's scope, but its code changed anyway.
+    AlsoChanged,
+    /// Named by the agent as a view a change would reach.
+    Affected,
+    /// Its picture is being taken again.
+    Updating,
+    Ready,
+}
+
+impl ViewState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Building => "building",
+            Self::Unchanged => "unchanged",
+            Self::Failed => "build failed",
+            Self::AlsoChanged => "also changed",
+            Self::Affected => "would change too",
+            Self::Updating => "updating",
+            Self::Ready => "ready",
+        }
+    }
+}
+
+/// One view in the chat's list.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatView {
+    pub id: String,
+    pub title: String,
+    pub purpose: String,
+    pub state: ViewState,
+    pub map: MapCells,
+}
+
+/// One way to go on that the agent offers.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatChoice {
+    pub label: String,
+    pub detail: String,
+    pub picked: bool,
+}
+
+/// A question the agent waits on.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ChatQuestion {
+    pub text: String,
+    pub choices: Vec<ChatChoice>,
+    /// Picks wait for an Answer button under this question.
+    pub submit: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChatMessage {
     pub role: ChatRole,
     pub text: String,
+    /// The part of the app this message was about, when it named one.
+    #[serde(default)]
+    pub scope: Option<ChatScope>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct ChatModel {
+    /// The app this conversation belongs to, or empty for a frame on the shared canvas.
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    /// What the next message changes, for an app with more than one view.
+    #[serde(default)]
+    pub scope: Option<ChatScope>,
+    /// What the composer promises about the rest of the app.
+    #[serde(default)]
+    pub reach: String,
+    #[serde(default)]
+    pub send_label: String,
+    #[serde(default)]
+    pub placeholder: String,
+    /// The app's views, listed while the whole app is being edited.
+    #[serde(default)]
+    pub views: Vec<ChatView>,
+    #[serde(default)]
+    pub questions: Vec<ChatQuestion>,
+    /// What the last change did to the rest of the app, or why the next one has to wait.
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub can_new: bool,
     #[serde(default)]
     pub target: Option<String>,
     #[serde(default)]
@@ -194,6 +297,12 @@ pub struct MetricsSnapshot {
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct StripModel {
+    /// The app whose canvas is shown, or `None` for the shared canvas.
+    #[serde(default)]
+    pub app_name: Option<String>,
+    /// The view being edited.
+    #[serde(default)]
+    pub editing: Option<String>,
     #[serde(default)]
     pub errors: usize,
     pub width: f32,
@@ -308,6 +417,13 @@ pub enum Action {
     ChatNew,
     ChatStop,
     ChatSend(String),
+    /// Aims the chat at one view, by id.
+    ChatEditView(String),
+    ChatEditApp,
+    /// Picks choice `.1` of question `.0`.
+    ChatChoose(usize, usize),
+    /// Sends the picks of the request question `.0` belongs to.
+    ChatAnswer(usize),
     // Strip
     StripToggleChat,
     StripToggleTools,

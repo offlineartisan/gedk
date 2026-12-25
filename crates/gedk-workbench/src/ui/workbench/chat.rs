@@ -1,10 +1,15 @@
 //! The left dock owns the draft. Only the final build action starts an agent run.
+use super::scope::{self, Choice, Scope};
 use super::{
     chat_view, css, palette,
-    protocol::{self, ChatMessage, ChatModel, ChatRelease, ChatRole, ChatStep, Emit},
+    protocol::{
+        self, ChatChoice, ChatMessage, ChatModel, ChatQuestion, ChatRelease, ChatRole, ChatScope,
+        ChatStep, ChatView, Emit,
+    },
     rail, DeskPalette, Ty, Workbench,
 };
 use crate::workbench::canvas::{DesktopPlatform, FrameRecord, ReleaseTarget};
+use crate::workbench::project::AppPlan;
 use gedk::{prelude::*, AnyElement};
 use std::rc::Rc;
 mod gallery;
@@ -161,6 +166,14 @@ pub(super) struct Chat {
     pub gallery: Gallery,
     scroll: ScrollHandle,
     thread_updates: Option<gedk::Subscription>,
+    /// The app canvas this chat belongs to, or `None` for the shared canvas.
+    pub canvas: Option<String>,
+    /// The conversation being followed because this panel shows it.
+    pub followed: Option<Entity<FixHereController>>,
+    /// The scope line and placeholder last given to the composer, and whether messages steer.
+    pub hint: Option<(Option<String>, String, bool)>,
+    /// The unfinished new-app setup an app's conversation is covering.
+    paused: Option<Step>,
 }
 
 impl Chat {
@@ -193,6 +206,50 @@ impl Chat {
             gallery: Gallery::default(),
             scroll: ScrollHandle::default(),
             thread_updates: None,
+            canvas: None,
+            followed: None,
+            hint: None,
+            paused: None,
+        }
+    }
+
+    /// Returns to the new-app setup, where it was left if it was not finished. `showing` draws
+    /// its designs at once; otherwise they wait behind the apps of the canvas.
+    pub fn start_over(&mut self, showing: bool, cx: &mut Context<Workbench>) {
+        if !matches!(self.step, Step::Thread(_)) {
+            return;
+        }
+        let epoch = self.draft_epoch.wrapping_add(1).max(1);
+        match self.paused.take() {
+            Some(step) => {
+                self.step = step;
+                self.hint = None;
+                self.thread_updates = None;
+                if let Some(release) = self.release {
+                    if !matches!(self.step, Step::Target) {
+                        self.gallery = Gallery::new(release, self.design, self.sample);
+                        self.preview_requested = showing;
+                    }
+                }
+            }
+            None => {
+                *self = Self {
+                    open: self.open,
+                    focus: self.focus.clone(),
+                    followed: self.followed.take(),
+                    ..Self::new(cx)
+                }
+            }
+        }
+        self.draft_epoch = epoch;
+        self.scroll.scroll_to_top();
+    }
+
+    /// Returns the conversation being shown, if it is past the setup.
+    pub fn controller(&self) -> Option<Entity<FixHereController>> {
+        match &self.step {
+            Step::Thread(controller) => Some(controller.clone()),
+            _ => None,
         }
     }
 
@@ -296,7 +353,11 @@ impl Chat {
                 .observe(&controller, move |_, app| app.notify(dock)),
         );
         self.preview_requested = false;
-        self.step = Step::Thread(controller);
+        let covered = std::mem::replace(&mut self.step, Step::Thread(controller));
+        if !matches!(covered, Step::Thread(_)) {
+            self.paused = Some(covered);
+        }
+        self.hint = None;
         self.draft_epoch = self.draft_epoch.wrapping_add(1).max(1);
         self.gallery = Gallery::default();
         self.scroll.scroll_to_bottom();
@@ -367,6 +428,159 @@ pub(super) fn apply_frame_setup(target: &mut FixHereTarget, frame: &FrameRecord)
     apply_release(target, frame.release_target);
 }
 
+/// Returns the scope of the message the agent is working on, or last worked on.
+pub(super) fn running_scope(c: &FixHereController) -> Scope {
+    // A message without a scope, such as the answer to a question, leaves it as it was.
+    let scopes: Vec<(bool, Scope)> = c
+        .messages()
+        .iter()
+        .filter(|m| m.role == FixHereMessageRole::User)
+        .filter_map(|m| Some((m.pending, Scope::read(&m.text)?.0)))
+        .collect();
+    // A message still waiting its turn is not what the agent works on.
+    let sent = scopes.iter().rev().find(|(pending, _)| !pending);
+    sent.or(scopes.last())
+        .map(|(_, scope)| scope.clone())
+        .unwrap_or_default()
+}
+
+/// How many messages with a scope `c` holds, which tells one scoped request from the next.
+pub(super) fn scoped_messages(c: &FixHereController) -> usize {
+    c.messages()
+        .iter()
+        .filter(|m| m.role == FixHereMessageRole::User && Scope::read(&m.text).is_some())
+        .count()
+}
+
+/// Returns the options the agent's last reply ends with, once it stopped to wait for one.
+fn offered_choices(c: &FixHereController) -> Option<Vec<Choice>> {
+    let last = c
+        .messages()
+        .iter()
+        .rev()
+        .find(|m| m.role != FixHereMessageRole::System)?;
+    if last.role != FixHereMessageRole::Agent || c.status().is_active() {
+        return None;
+    }
+    scope::read_choices(&last.text).map(|(_, choices)| choices)
+}
+
+/// Returns the views outside the running scope that the agent asks about, by id.
+pub(super) fn affected_views(c: &FixHereController, plan: Option<&AppPlan>) -> Vec<String> {
+    let Some(plan) = plan else {
+        return Vec::new();
+    };
+    let offered = offered_choices(c).unwrap_or_default();
+    let asked: Vec<String> = c
+        .pending_requests()
+        .iter()
+        .flat_map(|r| &r.questions)
+        .flat_map(|q| {
+            q.options
+                .iter()
+                .map(|o| format!("{} {}", o.label, o.description))
+                .chain([q.question.clone()])
+        })
+        .flat_map(|text| scope::named_views(&text, plan))
+        .collect();
+    let scope = running_scope(c);
+    if scope == Scope::App {
+        return Vec::new();
+    }
+    plan.views
+        .iter()
+        .filter(|v| !scope.covers(&v.id))
+        .filter(|v| {
+            offered.iter().any(|choice| choice.views.contains(&v.id)) || asked.contains(&v.id)
+        })
+        .map(|v| v.id.clone())
+        .collect()
+}
+
+/// Where the choices under a question came from, which decides how a pick is sent.
+enum Asked {
+    /// The agent's own question tool. `single` answers as soon as a choice is picked.
+    Request {
+        request: String,
+        question: String,
+        single: bool,
+    },
+    /// `Option:` lines at the end of its reply.
+    Reply(Vec<Choice>),
+}
+
+/// Returns what the agent waits for an answer to. The chat names a question and a choice by
+/// their places in this list.
+fn questions(c: &FixHereController) -> Vec<(ChatQuestion, Asked)> {
+    let mut asked = Vec::new();
+    for request in c.pending_requests() {
+        let single = request.questions.len() == 1 && !request.questions[0].multi_select;
+        for (i, question) in request.questions.iter().enumerate() {
+            let picks = c.question_picks(&request.request_id, &question.id);
+            let choices = question.options.iter().map(|option| ChatChoice {
+                label: option.label.clone(),
+                detail: option.description.clone(),
+                picked: picks.contains(&option.label),
+            });
+            asked.push((
+                ChatQuestion {
+                    text: question.question.clone(),
+                    choices: choices.collect(),
+                    submit: !single && i + 1 == request.questions.len(),
+                },
+                Asked::Request {
+                    request: request.request_id.clone(),
+                    question: question.id.clone(),
+                    single,
+                },
+            ));
+        }
+    }
+    if asked.is_empty() {
+        if let Some(offered) = offered_choices(c) {
+            let choices = offered.iter().map(|choice| ChatChoice {
+                label: choice.label.clone(),
+                detail: choice.detail.clone(),
+                picked: false,
+            });
+            let question = ChatQuestion {
+                text: String::new(),
+                choices: choices.collect(),
+                submit: false,
+            };
+            asked.push((question, Asked::Reply(offered)));
+        }
+    }
+    asked
+}
+
+/// Says what the last change to some views did to the rest, from the files that changed.
+fn aftermath_note(wb: &Workbench, plan: &AppPlan) -> Option<String> {
+    let after = wb.current_aftermath()?;
+    let names: Vec<&str> = after
+        .views
+        .iter()
+        .filter_map(|id| Some(plan.view(id)?.title.as_str()))
+        .collect();
+    Some(match (names.is_empty(), after.shared.as_slice()) {
+        (true, []) => format!("Only {} changed.", after.scope.label(Some(plan))),
+        (false, []) => format!("{} changed too.", scope::and_list(&names)),
+        (none, shared) => {
+            let file = shared[0].display();
+            let more = match shared.len() {
+                1 => String::new(),
+                n => format!(" and {} more", n - 1),
+            };
+            let also = if none {
+                String::new()
+            } else {
+                format!("{} changed too. ", scope::and_list(&names))
+            };
+            format!("{also}Shared code changed ({file}{more}), so other views may look different.")
+        }
+    })
+}
+
 pub(super) fn single_dock(window: &Window) -> bool {
     window.viewport_size().width.0 < WIDTH + rail::RAIL_W + 300.
 }
@@ -404,19 +618,87 @@ impl Workbench {
         if let Some(controller) = self.prepare_build(cx) {
             controller.update(cx, |c, cx| c.send_prompt(prompt, cx));
             self.chat.attach(controller, cx);
+            // This setup is done; the next app starts from an empty one.
+            self.chat.paused = None;
             self.focus_chat(window, cx);
         }
     }
 
-    pub(super) fn reset_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let next_epoch = self.chat.draft_epoch.wrapping_add(1).max(1);
-        let focus = self.chat.focus.clone();
-        self.dismiss_pending_frame();
-        self.chat = Chat::new(cx);
-        self.chat.bound = self.canvas.selected.clone();
-        self.chat.focus = focus;
-        self.chat.draft_epoch = next_epoch;
-        self.focus_chat(window, cx);
+    /// Answers question `q` of the chat with its choice `i`.
+    pub(super) fn choose(&mut self, q: usize, i: usize, cx: &mut Context<Self>) {
+        let Some(controller) = self.chat.controller() else {
+            return;
+        };
+        let mut asked = questions(controller.read(cx));
+        if q >= asked.len() {
+            return;
+        }
+        let (question, asked) = asked.swap_remove(q);
+        let Some(choice) = question.choices.get(i) else {
+            return;
+        };
+        let label = choice.label.clone();
+        match asked {
+            Asked::Request {
+                request,
+                question,
+                single,
+            } => {
+                if single {
+                    self.widen_scope(&label, cx);
+                }
+                controller.update(cx, |c, cx| c.pick_answer(&request, &question, &label, cx));
+            }
+            // Picking an option sends it as a message about exactly the views it names.
+            Asked::Reply(choices) => {
+                let preamble = self.current_plan().filter(|p| p.views.len() > 1).map(|plan| {
+                    let known: Vec<String> = choices[i]
+                        .views
+                        .iter()
+                        .filter(|id| plan.view(id).is_some())
+                        .cloned()
+                        .collect();
+                    let scope = if known.is_empty() {
+                        running_scope(controller.read(cx))
+                    } else {
+                        Scope::Views(known)
+                    };
+                    scope.preamble(plan)
+                });
+                controller.update(cx, |c, cx| {
+                    let usual = c.message_preamble().map(str::to_owned);
+                    c.set_message_preamble(preamble);
+                    c.send_prompt(label, cx);
+                    c.set_message_preamble(usual);
+                });
+            }
+        }
+    }
+
+    /// Sends the picks of the request that question `q` of the chat belongs to.
+    pub(super) fn answer(&mut self, q: usize, cx: &mut Context<Self>) {
+        let Some(controller) = self.chat.controller() else {
+            return;
+        };
+        let mut asked = questions(controller.read(cx));
+        if q >= asked.len() {
+            return;
+        }
+        let (_, Asked::Request { request, .. }) = asked.swap_remove(q) else {
+            return;
+        };
+        let picks: Vec<String> = {
+            let c = controller.read(cx);
+            c.pending_requests()
+                .iter()
+                .filter(|r| r.request_id == request)
+                .flat_map(|r| &r.questions)
+                .flat_map(|q| c.question_picks(&request, &q.id))
+                .cloned()
+                .collect()
+        };
+        self.widen_scope(&picks.join(", "), cx);
+        controller.update(cx, |c, cx| c.submit_answers(&request, cx));
     }
 }
 
@@ -429,7 +711,7 @@ pub(super) fn dock_width(wb: &Workbench, window: &Window) -> f32 {
 
 pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
     let width = dock_width(wb, window);
-    let has_apps = wb.ghost.is_none() && !wb.visible_frame_refs().is_empty();
+    let has_apps = wb.shown_ghost().is_none() && !wb.visible_frame_refs().is_empty();
     let occupied = !wb.chat.gallery.active;
     let chat = &wb.chat;
     let step = chat.step_kind();
@@ -446,8 +728,7 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
                     && c.capabilities().is_some_and(|caps| caps.interrupt);
                 thread_failed = matches!(status, FixHereThreadState::Error(_));
                 let disc = wb
-                    .ghost
-                    .as_ref()
+                    .shown_ghost()
                     .is_some_and(|g| g.phase == super::GhostPhase::Building);
                 // The transport start note carries a checkout path and internal ID.
                 // Keep it in the full transcript only, where it can be useful for debugging.
@@ -460,13 +741,29 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
                     .rev()
                     .filter(visible)
                     .take(60)
-                    .map(|msg| ChatMessage {
-                        role: match msg.role {
-                            FixHereMessageRole::Agent => ChatRole::Agent,
-                            FixHereMessageRole::User => ChatRole::User,
-                            FixHereMessageRole::System => ChatRole::System,
-                        },
-                        text: msg.text.clone(),
+                    .map(|msg| {
+                        // The scope line and the options have controls of their own.
+                        let (scope, text) = match msg.role {
+                            FixHereMessageRole::User => match Scope::read(&msg.text) {
+                                Some((scope, typed)) => (Some(scope), typed),
+                                None => (None, msg.text.as_str()),
+                            },
+                            FixHereMessageRole::Agent => (
+                                None,
+                                scope::read_choices(&msg.text)
+                                    .map_or(msg.text.as_str(), |(before, _)| before),
+                            ),
+                            FixHereMessageRole::System => (None, msg.text.as_str()),
+                        };
+                        ChatMessage {
+                            role: match msg.role {
+                                FixHereMessageRole::Agent => ChatRole::Agent,
+                                FixHereMessageRole::User => ChatRole::User,
+                                FixHereMessageRole::System => ChatRole::System,
+                            },
+                            text: text.to_owned(),
+                            scope: scope.map(|scope| scope_model(wb, &scope)),
+                        }
                     })
                     .collect();
                 msgs.reverse();
@@ -481,6 +778,7 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
                                 "Showing the latest {} of {total} messages.",
                                 msgs.len()
                             ),
+                            scope: None,
                         },
                     );
                 }
@@ -514,11 +812,23 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
         Step::Thread(ctrl) => {
             let c = ctrl.read(cx);
             let t = c.active_target();
-            (t.name.as_deref().filter(|n| *n != super::agent::NEW_APP_LABEL).map(|_| t.short_label()), c.target_snapshot().cloned())
+            // The header already names an app that has a canvas of its own.
+            let app = wb.canvas.current_app().map(|a| a.name.as_str());
+            (t.name.as_deref().filter(|n| *n != super::agent::NEW_APP_LABEL && Some(*n) != app).map(|_| t.short_label()), c.target_snapshot().cloned())
         }
         _ => (None,None),
     };
-    ChatModel {
+    let mut model = ChatModel {
+        title: String::new(),
+        subtitle: String::new(),
+        scope: None,
+        reach: String::new(),
+        send_label: String::new(),
+        placeholder: String::new(),
+        views: Vec::new(),
+        questions: Vec::new(),
+        note: String::new(),
+        can_new: false,
         target,preview,
         width,
         step,
@@ -528,7 +838,7 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
         has_apps,
         occupied,
         preview_requested: chat.preview_requested,
-        supported: wb.supported,
+        supported: wb.supported && !wb.building_elsewhere(),
         draft,
         draft_epoch: chat.draft_epoch,
         thread_status,
@@ -539,7 +849,91 @@ pub(super) fn model(wb: &Workbench, window: &Window, cx: &App) -> ChatModel {
         discovering,
         details_open,
         messages,
+    };
+    match &chat.step {
+        Step::Thread(controller) => describe_app(&mut model, wb, controller.read(cx), cx),
+        Step::Review if wb.building_elsewhere() => {
+            model.note = "Another app is being planned. Build this one when its first view shows."
+                .to_owned();
+        }
+        _ => {}
     }
+    model
+}
+
+fn scope_model(wb: &Workbench, scope: &Scope) -> ChatScope {
+    ChatScope {
+        views: scope.views().to_vec(),
+        label: scope.label(wb.current_plan()),
+        map: wb.mini_map(scope),
+    }
+}
+
+/// Fills in what a conversation shows about the app it belongs to: its name and views, what the
+/// next message changes, and what the agent waits for.
+fn describe_app(model: &mut ChatModel, wb: &Workbench, c: &FixHereController, cx: &App) {
+    model.can_new = !model.details_open && !wb.planning_an_app();
+    model.questions = questions(c).into_iter().map(|(question, _)| question).collect();
+    let choosing = !model.questions.is_empty();
+    if choosing {
+        model.thread_status = "Waiting for you".to_owned();
+        model.reach = "Nothing changes until you choose.".to_owned();
+    }
+    let Some(app) = wb.canvas.current_app() else {
+        return;
+    };
+    model.title.clone_from(&app.name);
+    if let Some((_, hint, _)) = &wb.chat.hint {
+        model.placeholder.clone_from(hint);
+    }
+    let Some(plan) = wb.current_plan() else {
+        return;
+    };
+    let active = model.thread_active;
+    let scope = wb.edit_scope();
+    let planned = plan.views.iter().filter(|v| v.panel.is_none()).count();
+    if active && !choosing {
+        if planned > 0 {
+            let n = plan.views.len();
+            model.thread_status = format!("Building view {} of {n}", n - planned + 1);
+        } else if let running @ Scope::Views(_) = wb.run_scope(Some(&app.id), c) {
+            model.thread_status = format!("Building {}", running.label(Some(plan)));
+        }
+    }
+    if !choosing {
+        model.reach = if !active || planned == 0 {
+            scope.reach(plan)
+        } else if c.capabilities().is_some_and(|caps| caps.send_modes) {
+            "You can change the plan while it builds.".to_owned()
+        } else {
+            "You can change the plan when this run ends.".to_owned()
+        };
+        if !active {
+            model.note = aftermath_note(wb, plan).unwrap_or_default();
+        }
+    }
+    if plan.views.len() < 2 {
+        return;
+    }
+    model.subtitle = format!("{} views", scope::count_word(plan.views.len()));
+    model.send_label = match &scope {
+        Scope::App => "Change app".to_owned(),
+        scope => format!("Change {}", scope.label(Some(plan))),
+    };
+    if scope == Scope::App && !choosing {
+        model.views = plan
+            .views
+            .iter()
+            .map(|view| ChatView {
+                id: view.id.clone(),
+                title: view.title.clone(),
+                purpose: view.purpose.clone(),
+                state: wb.view_state(view, cx),
+                map: wb.mini_map(&Scope::view(&view.id)),
+            })
+            .collect();
+    }
+    model.scope = Some(scope_model(wb, &scope));
 }
 
 pub(super) fn render(

@@ -1060,6 +1060,14 @@ pub struct FixHereController {
     attachments: Vec<PathBuf>,
     /// A later click must not redirect a queued request to a different control.
     outbox_targets: HashMap<u64, FixHereTarget>,
+    /// Put before every message typed here, for hosts whose messages act on a part of the app.
+    message_preamble: Option<String>,
+    /// Whether the host draws the conversation outside the popup.
+    shown_by_host: bool,
+    /// Whether a message typed during a run joins that run instead of waiting for its end.
+    steers_while_busy: bool,
+    /// Every preamble used so far, to give an unsent message back as it was typed.
+    used_preambles: Vec<String>,
     /// Files to upload with an outgoing message, by its transcript id.
     outbox_files: HashMap<u64, Vec<PathBuf>>,
     /// How to deliver an outgoing message that is not a plain next turn, by its transcript id.
@@ -1208,6 +1216,10 @@ impl FixHereController {
             attachments: Vec::new(),
             outbox_files: HashMap::new(),
             outbox_targets: HashMap::new(),
+            message_preamble: None,
+            shown_by_host: false,
+            steers_while_busy: false,
+            used_preambles: Vec::new(),
             outbox_options: HashMap::new(),
             fresh_context: false,
             editing_queued: None,
@@ -1639,8 +1651,8 @@ impl FixHereController {
         self.synced_title = None;
         self.title_input.update(cx, |input, _| input.clear());
         if !unsent.is_empty() && self.composer.read(cx.app()).text().trim().is_empty() {
-            self.composer
-                .update(cx, |input, _| input.set_text(unsent.join("\n\n")));
+            let draft = self.unsent_draft(unsent);
+            self.composer.update(cx, |input, _| input.set_text(draft));
         }
         self.show_all_messages = false;
         self.model = None;
@@ -1718,7 +1730,29 @@ impl FixHereController {
             cx.notify();
             return;
         }
-        self.enqueue_prompt(prompt, AgentSendMode::NextTurn, cx);
+        let steers = self.steers_while_busy
+            && self.status == FixHereThreadState::Running
+            && self.has_capability(|c| c.send_modes);
+        let mode = if steers {
+            AgentSendMode::Steer
+        } else {
+            AgentSendMode::NextTurn
+        };
+        self.enqueue_prompt(prompt, mode, cx);
+    }
+
+    /// Tells the controller that the host draws the conversation itself, so it keeps following
+    /// the thread as it does while the popup is open.
+    pub fn set_shown_by_host(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.shown_by_host, shown) != shown && shown {
+            self.start_polling(true, cx);
+        }
+    }
+
+    /// Sends messages typed during a run into that run, where the transport can
+    /// ([`AgentCapabilities::send_modes`]). Off by default: they wait for the run to end.
+    pub fn set_steers_while_busy(&mut self, steers: bool) {
+        self.steers_while_busy = steers;
     }
 
     /// Sends the composer's text into the run in progress: the agent reads it between tool
@@ -1742,6 +1776,37 @@ impl FixHereController {
         self.enqueue_prompt(prompt, mode, cx);
     }
 
+    /// Puts `preamble` before each message sent from now on, separated by an empty line, so a
+    /// host can say what the message is about. The agent and [`Self::messages`] get both; a
+    /// message that could not be sent returns to the composer without it.
+    pub fn set_message_preamble(&mut self, preamble: Option<String>) {
+        if let Some(text) = &preamble {
+            if !self.used_preambles.contains(text) {
+                self.used_preambles.push(text.clone());
+            }
+        }
+        self.message_preamble = preamble;
+    }
+
+    /// The text put before each message, if any.
+    pub fn message_preamble(&self) -> Option<&str> {
+        self.message_preamble.as_deref()
+    }
+
+    /// Joins messages that go back to the composer, as they were typed.
+    fn unsent_draft(&self, unsent: Vec<String>) -> String {
+        let typed: Vec<&str> = unsent
+            .iter()
+            .map(|text| {
+                self.used_preambles
+                    .iter()
+                    .find_map(|p| text.strip_prefix(p.as_str())?.strip_prefix("\n\n"))
+                    .unwrap_or(text)
+            })
+            .collect();
+        typed.join("\n\n")
+    }
+
     /// Whether the next message starts a fresh agent context.
     pub fn fresh_context(&self) -> bool {
         self.fresh_context
@@ -1755,6 +1820,10 @@ impl FixHereController {
     }
 
     fn enqueue_prompt(&mut self, prompt: String, mode: AgentSendMode, cx: &mut Context<Self>) {
+        let prompt = match &self.message_preamble {
+            Some(preamble) => format!("{preamble}\n\n{prompt}"),
+            None => prompt,
+        };
         let attachments = std::mem::take(&mut self.attachments);
         // A fresh context applies to one message of an existing thread.
         let fresh_context = std::mem::take(&mut self.fresh_context) && self.thread_id.is_some();
@@ -2128,8 +2197,8 @@ impl FixHereController {
         self.set_status(FixHereThreadState::Error(err.clone()));
         self.transcript.push_note(err);
         if !unsent.is_empty() && self.composer.read(cx.app()).text().trim().is_empty() {
-            self.composer
-                .update(cx, |input, _| input.set_text(unsent.join("\n\n")));
+            let draft = self.unsent_draft(unsent);
+            self.composer.update(cx, |input, _| input.set_text(draft));
         }
         self.transcript_scroll.scroll_to_bottom();
         cx.notify();
@@ -2272,10 +2341,11 @@ impl FixHereController {
         if self.poll_generation != generation || self.thread_id.as_deref() != Some(thread_id) {
             return None;
         }
+        let watched = self.open || self.shown_by_host;
         let has_auto_reloader = self.auto_reload && self.config.reloader.is_some();
         if self.poll_failure_count >= MAX_POLL_FAILURES {
             // Back off cleanly while waiting for a transient transport outage to clear.
-            if self.open || self.active_before_poll_error || has_auto_reloader {
+            if watched || self.active_before_poll_error || has_auto_reloader {
                 let extra = self
                     .poll_failure_count
                     .saturating_sub(MAX_POLL_FAILURES)
@@ -2300,7 +2370,7 @@ impl FixHereController {
                 _ => 1,
             };
             Some(self.config.poll_interval * factor)
-        } else if self.open || has_auto_reloader {
+        } else if watched || has_auto_reloader {
             // Keep a slow background poll on attached threads whenever auto-reload is armed so
             // follow-up turns sent from the agent host's own window still hot-reload live.
             Some(self.config.idle_poll_interval)

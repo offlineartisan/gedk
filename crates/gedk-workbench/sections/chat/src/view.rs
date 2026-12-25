@@ -1,7 +1,10 @@
 //! Chat dock presentation, shared by the supervised worker and native fallback.
 use super::{
     css::{self, Ty},
-    protocol::{click, Action, ChatModel, ChatRelease, ChatRole, ChatStep, DesktopPlatform, Emit},
+    protocol::{
+        click, Action, ChatModel, ChatQuestion, ChatRelease, ChatRole, ChatScope, ChatStep,
+        ChatView, DesktopPlatform, Emit, ViewState,
+    },
     theme::DeskPalette,
 };
 use gedk::prelude::*;
@@ -175,19 +178,20 @@ pub fn reveal_design(scroll: &ScrollHandle, index: usize) {
 }
 
 pub(crate) fn action(
-    id: &'static str,
-    label: &'static str,
+    id: impl Into<String>,
+    label: impl Into<String>,
     primary: bool,
     enabled: bool,
     p: DeskPalette,
     handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let label = label.into();
     let (bg, fg) = match (enabled, primary) {
         (false, _) => (p.surface, p.ink_muted),
         (true, true) => (p.accent, p.on_accent),
         _ => (p.surface, p.ink),
     };
-    css::press_enabled(id, label, enabled, handler)
+    css::press_enabled(id, label.clone(), enabled, handler)
         .flex()
         .flex_shrink_0()
         .items_center()
@@ -219,6 +223,197 @@ fn message(p: DeskPalette, speaker: &str, text: &str, mine: bool) -> Div {
             speaker,
         ))
         .child(css::text(BODY, p.ink, text))
+}
+
+/// Draws where the views sit on their canvas, with the lit ones in `lit`.
+fn mini_map(cells: &[(usize, usize, bool)], lit: Rgba, unlit: Rgba) -> Div {
+    const CELL: (f32, f32) = (9., 6.);
+    const GAP: f32 = 2.;
+    let side = |n: usize, cell: f32| (n + 1) as f32 * (cell + GAP) - GAP;
+    let cols = cells.iter().map(|c| c.0).max().unwrap_or(0);
+    let rows = cells.iter().map(|c| c.1).max().unwrap_or(0);
+    div()
+        .relative()
+        .flex_shrink_0()
+        .w(px(side(cols, CELL.0)))
+        .h(px(side(rows, CELL.1)))
+        .children(cells.iter().map(|&(col, row, on)| {
+            div()
+                .absolute()
+                .left(px(col as f32 * (CELL.0 + GAP)))
+                .top(px(row as f32 * (CELL.1 + GAP)))
+                .w(px(CELL.0))
+                .h(px(CELL.1))
+                .rounded(px(1.))
+                .bg(if on { lit } else { unlit })
+        }))
+}
+
+/// Names the part of the app a sent message was about, beside where it sits on the canvas.
+fn scope_tag(scope: &ChatScope, p: DeskPalette) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(7.))
+        .child(mini_map(&scope.map, p.accent, p.border_strong))
+        .child(css::line(CAPTION.bold(), p.ink_dim, scope.label.clone()))
+}
+
+/// The bar on top of the composer that says what the next message changes. It is filled with the
+/// accent while that is not the whole app, so the two cannot be mistaken for each other.
+fn scope_bar(scope: &ChatScope, p: DeskPalette, emit: &Emit) -> Div {
+    let part = !scope.views.is_empty();
+    let (bg, ink, lit, unlit) = if part {
+        let dim = p.on_accent.opacity(0.35);
+        (p.accent, p.on_accent, p.on_accent, dim)
+    } else {
+        (p.surface, p.ink, p.accent, p.border_strong)
+    };
+    let name = if part {
+        scope.label.clone()
+    } else {
+        "the whole app".to_owned()
+    };
+    div()
+        .id("chat-scope")
+        .a11y_role(AccessibilityRole::Region)
+        .a11y_name(format!("Editing {name}"))
+        .a11y_live(true)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(9.))
+        .h(px(34.))
+        .pl(px(11.))
+        .pr(px(4.))
+        .rounded_tl(px(7.))
+        .rounded_tr(px(7.))
+        .bg(bg)
+        .child(mini_map(&scope.map, lit, unlit))
+        .child(css::line(BODY, ink, "Editing"))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .child(css::ellipsized(BODY.bold(), ink, name)),
+        )
+        .when(part, |d| {
+            let tip = "Edit the whole app instead";
+            d.child(
+                css::press("chat-scope-clear", tip, click(emit, Action::ChatEditApp))
+                    .a11y_tooltip(tip)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_shrink_0()
+                    .w(px(26.))
+                    .h(px(26.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(bg)
+                    .hover(move |s| s.border_color(ink))
+                    .focus(move |s| s.border_color(ink))
+                    .child(css::icon16(css::ICON_WINDOW_CLOSE, ink)),
+            )
+        })
+}
+
+pub fn state_color(state: ViewState, p: DeskPalette) -> Rgba {
+    match state {
+        ViewState::Building | ViewState::Updating => p.accent,
+        ViewState::Failed => p.error,
+        ViewState::AlsoChanged | ViewState::Affected => p.warn,
+        ViewState::Ready => p.ok,
+        ViewState::Queued | ViewState::Unchanged => p.ink_muted,
+    }
+}
+
+/// The app's views, how each one stands, and a way to pick one.
+fn view_list(views: &[ChatView], p: DeskPalette, emit: &Emit) -> Div {
+    let mut list = div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .gap(px(2.))
+        .child(css::line(CAPTION.bold(), p.ink_dim, "Views").pb(px(4.)));
+    for view in views {
+        let color = state_color(view.state, p);
+        list = list.child(
+            css::press(
+                format!("chat-view-{}", view.id),
+                format!("Edit {}", view.title),
+                click(emit, Action::ChatEditView(view.id.clone())),
+            )
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.))
+            .px(px(9.))
+            .py(px(7.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(p.rail)
+            .hover(move |s| s.bg(p.surface_hover))
+            .focus(move |s| s.border_color(p.accent))
+            .child(mini_map(&view.map, p.accent, p.border_strong))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(css::ellipsized(BODY.bold(), p.ink, view.title.clone()))
+                    .when(!view.purpose.is_empty(), |d| {
+                        d.child(css::text(CAPTION, p.ink_dim, view.purpose.clone()))
+                    }),
+            )
+            .child(css::line(CAPTION, color, view.state.label()).flex_shrink_0()),
+        );
+    }
+    list
+}
+
+/// The ways to go on that the agent offers.
+fn question_card(questions: &[ChatQuestion], p: DeskPalette, emit: &Emit) -> Div {
+    let mut card = div().flex().flex_col().flex_shrink_0().gap(px(8.));
+    for (q, question) in questions.iter().enumerate() {
+        if !question.text.is_empty() {
+            card = card.child(css::text(BODY.bold(), p.ink, question.text.clone()));
+        }
+        for (i, choice) in question.choices.iter().enumerate() {
+            let picked = choice.picked;
+            card = card.child(
+                css::press(
+                    format!("chat-choice-{q}-{i}"),
+                    choice.label.clone(),
+                    click(emit, Action::ChatChoose(q, i)),
+                )
+                .a11y_selected(picked)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .flex_shrink_0()
+                .px(px(11.))
+                .py(px(9.))
+                .rounded(px(6.))
+                .bg(if picked { p.surface_selected } else { p.surface })
+                .border_1()
+                .border_color(if picked { p.accent } else { p.border_strong })
+                .hover(move |s| s.border_color(p.ink))
+                .focus(move |s| s.border_color(p.accent))
+                .child(css::text(BODY.bold(), p.ink, choice.label.clone()))
+                .when(!choice.detail.is_empty(), |d| {
+                    d.child(css::text(CAPTION, p.ink_dim, choice.detail.clone()))
+                }),
+            );
+        }
+        if question.submit {
+            let answer = click(emit, Action::ChatAnswer(q));
+            card = card.child(action(format!("chat-answer-{q}"), "Answer", true, true, p, answer));
+        }
+    }
+    card
 }
 
 fn composer(input: &Entity<TextInputState>, p: DeskPalette) -> TextArea {
@@ -440,22 +635,30 @@ pub fn render(
     draft_text: &str,
     emit: &Emit,
 ) -> Div {
+    let title = match model.step {
+        ChatStep::Target => "New app",
+        ChatStep::Design => "Design system",
+        ChatStep::Brief => "Your brief",
+        ChatStep::Review => "Review brief",
+        ChatStep::Thread if model.title.is_empty() => "App chat",
+        ChatStep::Thread => model.title.as_str(),
+    };
     let mut header = row()
         .h(px(48.))
         .px(px(15.))
         .border_b_1()
         .border_color(p.border)
-        .child(css::line(
-            BODY.bold(),
-            p.ink,
-            match model.step {
-                ChatStep::Target => "New app",
-                ChatStep::Design => "Design system",
-                ChatStep::Brief => "Your brief",
-                ChatStep::Review => "Review brief",
-                ChatStep::Thread => "App chat",
-            },
-        ));
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w(px(0.))
+                .child(css::ellipsized(BODY.bold(), p.ink, title))
+                .when(!model.subtitle.is_empty(), |d| {
+                    d.child(css::line(CAPTION, p.ink_muted, model.subtitle.clone()))
+                }),
+        );
     let mut history = div()
         .id("chat-history")
         .flex()
@@ -509,8 +712,8 @@ pub fn render(
             for (idx, sample_name) in SAMPLES.iter().enumerate() {
                 examples = examples.child(
                     action(
-                        sample_name,
-                        sample_name,
+                        *sample_name,
+                        *sample_name,
                         model.sample == idx,
                         true,
                         p,
@@ -609,7 +812,11 @@ pub fn render(
                 .child(css::text(
                     CAPTION,
                     p.ink_dim,
-                    "Build sends your brief, design system and layout to T3 Code.",
+                    if model.note.is_empty() {
+                        "Build sends your brief, design system and layout to T3 Code."
+                    } else {
+                        model.note.as_str()
+                    },
                 ))
                 .child(
                     row()
@@ -640,13 +847,36 @@ pub fn render(
                 p,
                 click(emit, Action::ChatDetails),
             ));
+            if model.can_new {
+                header = header.child(action(
+                    "chat-new",
+                    "New app",
+                    false,
+                    true,
+                    p,
+                    click(emit, Action::ChatNew),
+                ));
+            }
             for msg in model.messages.iter() {
                 let speaker = match msg.role {
                     ChatRole::Agent => "T3 Code",
                     ChatRole::User => "You",
                     ChatRole::System => "Status",
                 };
-                history = history.child(message(p, speaker, &msg.text, msg.role == ChatRole::User));
+                history = history.child(
+                    message(p, speaker, &msg.text, msg.role == ChatRole::User)
+                        .when_some(msg.scope.as_ref(), |d, scope| d.child(scope_tag(scope, p))),
+                );
+            }
+            if !model.questions.is_empty() {
+                history = history.child(question_card(&model.questions, p, emit));
+            }
+            if !model.note.is_empty() {
+                let note = css::text(CAPTION, p.ink_dim, model.note.clone());
+                history = history.child(note.a11y_live(true));
+            }
+            if !model.views.is_empty() {
+                history = history.child(view_list(&model.views, p, emit));
             }
             if model.details_open {
                 bottom = bottom.child(css::text(CAPTION, p.ink_dim, "Thread details open"));
@@ -689,31 +919,53 @@ pub fn render(
                         }),
                 );
                 if let Some(input) = composer_input {
-                    bottom = bottom.child(composer(input, p));
+                    let input = composer(input, p);
+                    bottom = bottom.child(match &model.scope {
+                        Some(scope) => div()
+                            .flex()
+                            .flex_col()
+                            .rounded(px(8.))
+                            .border_1()
+                            .border_color(if scope.views.is_empty() {
+                                p.border_strong
+                            } else {
+                                p.accent
+                            })
+                            .child(scope_bar(scope, p, emit))
+                            .child(input.border_color(p.ground)),
+                        None => div().child(input),
+                    });
                 }
                 bottom = bottom.child(
                     row()
-                        .when(!model.thread_active && !model.discovering, |d| {
-                            d.child(action(
-                                "chat-new",
-                                "New app",
-                                false,
+                        .child(
+                            div().flex_1().min_w(px(0.)).child(css::text(
+                                CAPTION,
+                                p.ink_dim,
+                                if model.reach.is_empty() {
+                                    "Ctrl + Enter"
+                                } else {
+                                    model.reach.as_str()
+                                },
+                            )),
+                        )
+                        .child(
+                            action(
+                                "chat-send",
+                                if model.send_label.is_empty() {
+                                    "Send"
+                                } else {
+                                    model.send_label.as_str()
+                                },
                                 true,
+                                !draft_text.trim().is_empty(),
                                 p,
-                                click(emit, Action::ChatNew),
-                            ))
-                        })
-                        .child(css::line(CAPTION, p.ink_dim, "Ctrl + Enter"))
-                        .child(action(
-                            "chat-send",
-                            "Send",
-                            true,
-                            !draft_text.trim().is_empty(),
-                            p,
-                            move |_, win, app| {
-                                emit_send(Action::ChatSend(text_for_send.clone()), win, app);
-                            },
-                        )),
+                                move |_, win, app| {
+                                    emit_send(Action::ChatSend(text_for_send.clone()), win, app);
+                                },
+                            )
+                            .a11y_tooltip("Send (Ctrl+Enter)"),
+                        ),
                 );
             }
         }

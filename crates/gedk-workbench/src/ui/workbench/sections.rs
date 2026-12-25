@@ -160,11 +160,21 @@ impl Model {
                 Action::ChatBuild => state.step == ChatStep::Review && state.supported,
                 Action::ChatDetails => state.step == ChatStep::Thread,
                 Action::ChatRemovePreview => state.step == ChatStep::Thread && state.preview.is_some(),
-                Action::ChatNew => {
+                Action::ChatNew => state.step == ChatStep::Thread && state.can_new,
+                Action::ChatEditView(id) => {
+                    state.step == ChatStep::Thread && state.views.iter().any(|v| v.id == *id)
+                }
+                Action::ChatEditApp => {
                     state.step == ChatStep::Thread
-                        && !state.thread_active
-                        && !state.discovering
-                        && !state.details_open
+                        && state.scope.as_ref().is_some_and(|s| !s.views.is_empty())
+                }
+                Action::ChatChoose(q, i) => {
+                    state.step == ChatStep::Thread
+                        && state.questions.get(*q).is_some_and(|q| *i < q.choices.len())
+                }
+                Action::ChatAnswer(q) => {
+                    state.step == ChatStep::Thread
+                        && state.questions.get(*q).is_some_and(|q| q.submit)
                 }
                 Action::ChatStop => {
                     state.step == ChatStep::Thread && state.can_stop && !state.details_open
@@ -257,6 +267,11 @@ impl Model {
                     && a.preview == b.preview
                     && a.draft_epoch == b.draft_epoch
                     && a.messages.len() == b.messages.len()
+                    && a.title == b.title
+                    && a.can_new == b.can_new
+                    && a.questions == b.questions
+                    && a.scope.as_ref().map(|s| &s.views) == b.scope.as_ref().map(|s| &s.views)
+                    && a.views.iter().map(|v| &v.id).eq(b.views.iter().map(|v| &v.id))
             }
             (Self::Canvas(a), Self::Canvas(b)) => {
                 a.panel == b.panel
@@ -602,7 +617,11 @@ impl Workbench {
     fn section_scope(&self, name: &str) -> Scope {
         if spec(name).app_scoped {
             (
-                self.canvas.selected.clone(),
+                // Nothing is selected while a view runs for its picture.
+                self.canvas
+                    .selected
+                    .clone()
+                    .or_else(|| self.opened.clone().filter(|_| self.capturing())),
                 self.view().build.last.as_ref().map(|b| b.gen),
             )
         } else {
@@ -637,11 +656,17 @@ impl Workbench {
             let Some(model) = &slot.model else { continue };
             let current = match model {
                 Model::Run(state) => {
-                    self.has_live_core() && state.paused == self.view().session.paused
+                    self.selected_is_live() && state.paused == self.view().session.paused
                 }
                 Model::Tools(state) => self.tools_open && state.tab == self.rail.tab,
-                Model::Chat(state) => self.chat.open && state.step == self.chat.step_kind(),
-                Model::Strip(state) => state.has_selected == self.has_live_core(),
+                Model::Chat(state) => {
+                    let scope = state.scope.as_ref().map(|s| &s.views);
+                    self.chat.open
+                        && state.step == self.chat.step_kind()
+                        // What a message changes is what its Send button said.
+                        && scope.is_none_or(|views| *views == self.edit_scope().views())
+                }
+                Model::Strip(state) => state.has_selected == self.selected_is_live(),
                 Model::Canvas(_) => !self.chat.previewing() && !self.preview.gesture.is_layout(),
                 Model::Selection(state) => {
                     !self.chat.previewing()
@@ -791,9 +816,13 @@ impl Workbench {
                 }
             }
             Action::ChatNew => {
-                self.reset_chat(window, cx);
+                self.start_new_app(window, cx);
                 return;
             }
+            Action::ChatEditView(id) => self.edit_view(&id),
+            Action::ChatEditApp => self.clear_canvas_selection(),
+            Action::ChatChoose(q, i) => self.choose(q, i, cx),
+            Action::ChatAnswer(q) => self.answer(q, cx),
             Action::ChatStop => {
                 if let chat::Step::Thread(ctrl) = &self.chat.step {
                     let ctrl = ctrl.clone();
@@ -992,7 +1021,7 @@ impl Workbench {
         let name = model.name();
         let meta = spec(name);
         let scope = self.section_scope(name);
-        let (w, h) = model.size(window, self.has_live_core());
+        let (w, h) = model.size(window, self.selected_is_live());
         let scale = window.scale_factor().min(4096. / h.max(w)).max(0.25);
         let (width, height) = (
             (w * scale).round().max(1.) as u32,
@@ -1013,6 +1042,7 @@ impl Workbench {
                 tier: Tier::Module,
                 ok_dir: None,
                 ok_has_host: true,
+                view: None,
             };
             let project = Discovery {
                 workspace_root: sections.root.clone(),
@@ -1221,7 +1251,7 @@ impl Slot {
 mod tests {
     use super::*;
     use crate::{
-        ui::workbench::WorkbenchDeps,
+        ui::workbench::{protocol, WorkbenchDeps},
         workbench::{template, WorkbenchConfig},
     };
     use gedk::{testing::TestApp, T3CodeTransport};
@@ -1281,6 +1311,16 @@ mod tests {
         assert!(model.allows(&Action::Tab(RailTab::Inspect)));
 
         let mut chat = ChatModel {
+            title: String::new(),
+            subtitle: String::new(),
+            scope: None,
+            reach: String::new(),
+            send_label: String::new(),
+            placeholder: String::new(),
+            views: Vec::new(),
+            questions: Vec::new(),
+            note: String::new(),
+            can_new: false,
             target: None, preview: None,
             width: 352.,
             step: ChatStep::Target,
@@ -1315,9 +1355,48 @@ mod tests {
         chat.thread_active = true;
         assert!(!Model::Chat(Rc::new(chat.clone())).allows(&Action::ChatStop));
         chat.can_stop = true;
-        assert!(Model::Chat(Rc::new(chat)).allows(&Action::ChatStop));
+        assert!(Model::Chat(Rc::new(chat.clone())).allows(&Action::ChatStop));
+
+        // A view, a scope or a choice is only acted on while the chat shows it.
+        let allows = |chat: &ChatModel, action| Model::Chat(Rc::new(chat.clone())).allows(&action);
+        for action in [
+            Action::ChatNew,
+            Action::ChatEditApp,
+            Action::ChatEditView("setlist".into()),
+            Action::ChatChoose(0, 0),
+            Action::ChatAnswer(0),
+        ] {
+            assert!(!allows(&chat, action.clone()), "{action:?}");
+        }
+        chat.can_new = true;
+        chat.views = vec![protocol::ChatView {
+            id: "setlist".into(),
+            title: "Setlist".into(),
+            purpose: String::new(),
+            state: protocol::ViewState::Ready,
+            map: Default::default(),
+        }];
+        chat.scope = Some(protocol::ChatScope { views: vec!["setlist".into()], ..Default::default() });
+        chat.questions = vec![protocol::ChatQuestion {
+            text: String::new(),
+            choices: vec![protocol::ChatChoice { label: "Both".into(), detail: String::new(), picked: false }],
+            submit: false,
+        }];
+        assert!(allows(&chat, Action::ChatNew));
+        assert!(allows(&chat, Action::ChatEditApp));
+        assert!(allows(&chat, Action::ChatEditView("setlist".into())));
+        assert!(!allows(&chat, Action::ChatEditView("parts".into())));
+        assert!(allows(&chat, Action::ChatChoose(0, 0)));
+        assert!(!allows(&chat, Action::ChatChoose(0, 1)) && !allows(&chat, Action::ChatChoose(1, 0)));
+        assert!(!allows(&chat, Action::ChatAnswer(0)), "one pick answers it");
+        chat.questions[0].submit = true;
+        assert!(allows(&chat, Action::ChatAnswer(0)));
+        chat.scope = Some(protocol::ChatScope::default());
+        assert!(!allows(&chat, Action::ChatEditApp), "the whole app is already in scope");
 
         let strip = Model::Strip(Rc::new(StripModel {
+            app_name: None,
+            editing: None,
             errors: 0,
             width: 1280.,
             single_row: true,
