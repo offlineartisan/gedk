@@ -227,27 +227,19 @@ impl SignalRouter {
                     let s = if self.impulse_sample == 0 { amp } else { 0.0 };
                     in_left[i] = s;
                     in_right[i] = s;
-                    self.impulse_sample = (self.impulse_sample + 1) % period;
+                    self.impulse_sample += 1;
+                    if self.impulse_sample == period {
+                        self.impulse_sample = 0;
+                    }
                 }
             }
             SignalSource::WavLoop => {
-                if let Some(clip) = &self.wav_clip {
-                    let len = clip.frames();
-                    if len > 0 {
-                        let cl = clip.left();
-                        let cr = clip.right();
-                        for i in 0..n {
-                            in_left[i] = cl[self.wav_pos];
-                            in_right[i] = cr[self.wav_pos];
-                            self.wav_pos += 1;
-                            if self.wav_pos >= len {
-                                self.wav_pos = 0;
-                            }
-                        }
-                    } else {
-                        in_left[..n].fill(0.0);
-                        in_right[..n].fill(0.0);
-                    }
+                if let Some(clip) = &self.wav_clip
+                    && !clip.is_empty()
+                {
+                    copy_loop(clip.left(), self.wav_pos, &mut in_left[..n]);
+                    copy_loop(clip.right(), self.wav_pos, &mut in_right[..n]);
+                    self.wav_pos = (self.wav_pos + n) % clip.frames();
                 } else {
                     in_left[..n].fill(0.0);
                     in_right[..n].fill(0.0);
@@ -309,17 +301,27 @@ impl SignalRouter {
         }
 
         let dry_mix = 1.0 - wet_mix;
-        for i in 0..n {
+        let mix = |dry: f32, wet: f32, bypass: f32| {
+            let active = (dry * dry_mix + wet * wet_mix) * trim;
+            active * (1.0 - bypass) + dry * bypass
+        };
+
+        // Only the fade depends on the preceding frame. Keep the settled
+        // loop independent, including the original IEEE operations at 0 and 1.
+        let mut i = 0;
+        while i < n && self.bypass_mix != target_bypass {
             if self.bypass_mix < target_bypass {
                 self.bypass_mix = (self.bypass_mix + self.bypass_step).min(target_bypass);
-            } else if self.bypass_mix > target_bypass {
+            } else {
                 self.bypass_mix = (self.bypass_mix - self.bypass_step).max(target_bypass);
             }
-            let active_l = (dry_l[i] * dry_mix + wet_l[i] * wet_mix) * trim;
-            let active_r = (dry_r[i] * dry_mix + wet_r[i] * wet_mix) * trim;
-            let bm = self.bypass_mix;
-            out_l[i] = active_l * (1.0 - bm) + dry_l[i] * bm;
-            out_r[i] = active_r * (1.0 - bm) + dry_r[i] * bm;
+            out_l[i] = mix(dry_l[i], wet_l[i], self.bypass_mix);
+            out_r[i] = mix(dry_r[i], wet_r[i], self.bypass_mix);
+            i += 1;
+        }
+        for j in i..n {
+            out_l[j] = mix(dry_l[j], wet_l[j], target_bypass);
+            out_r[j] = mix(dry_r[j], wet_r[j], target_bypass);
         }
     }
 
@@ -355,6 +357,20 @@ impl SignalRouter {
             + w * 0.5362;
         self.pink_b[6] = w * 0.115926;
         out * 0.11
+    }
+}
+
+// Copy one period starting at the playback cursor, then double the
+// rendered prefix for short loops. Both channels use the same cursor.
+fn copy_loop(src: &[f32], pos: usize, dst: &mut [f32]) {
+    let mut filled = dst.len().min(src.len());
+    let first = filled.min(src.len() - pos);
+    dst[..first].copy_from_slice(&src[pos..pos + first]);
+    dst[first..filled].copy_from_slice(&src[..filled - first]);
+    while filled < dst.len() {
+        let count = filled.min(dst.len() - filled);
+        dst.copy_within(..count, filled);
+        filled += count;
     }
 }
 

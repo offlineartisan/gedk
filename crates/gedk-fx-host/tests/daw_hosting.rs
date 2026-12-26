@@ -321,11 +321,11 @@ export default createPlugin(Vst3Stage, {
 }
 
 #[test]
-fn session_param_gesture_updates_vst3_controller_and_processor_output() {
-    const VST3_GAIN_SRC: &str = r#"
+fn session_param_gesture_updates_clap_gain_and_processor_output() {
+    const GAIN_SRC: &str = r#"
 import { createPlugin, useDsp, useParam } from "gedk/std";
 
-function Vst3Gain() {
+function GestureGain() {
   const gain = useParam({
     id: "gain",
     name: "Gain",
@@ -343,20 +343,20 @@ function Vst3Gain() {
   return null;
 }
 
-export default createPlugin(Vst3Gain, {
-  name: "VST3 Gesture Gain",
-  description: "VST3 Gesture Gain",
+export default createPlugin(GestureGain, {
+  name: "CLAP Gesture Gain",
+  description: "CLAP Gesture Gain",
   inputs: ["L", "R"],
   outputs: ["L", "R"],
 });
 "#;
 
     let src_dir = tempfile::tempdir().expect("src tempdir");
-    std::fs::write(src_dir.path().join("vst3_gain.gedk"), VST3_GAIN_SRC).unwrap();
+    std::fs::write(src_dir.path().join("gesture_gain.gedk"), GAIN_SRC).unwrap();
     let modules = FsModules::new(src_dir.path());
     let out_dir = tempfile::tempdir().expect("out tempdir");
     let built = build_plugin(
-        &build_request("vst3_gain.gedk", out_dir.path(), vec![BuildFormat::Clap]),
+        &build_request("gesture_gain.gedk", out_dir.path(), vec![BuildFormat::Clap]),
         &modules,
     )
     .expect("build gesture gain CLAP");
@@ -374,9 +374,12 @@ export default createPlugin(Vst3Gain, {
         .find(|p| p.info.name == "Gain")
         .expect("Gain parameter present");
     let param_id = gain_param.info.id;
+    // GEDK exposes a normalized host parameter for this linear 0..2 gain.
+    const UNITY: f64 = 1.0 / 2.0;
+    const HALF_GAIN: f64 = 0.5 / 2.0;
     assert!(
-        (gain_param.value - 1.0).abs() < 1e-3,
-        "initial Gain should be ~1.0, got {}",
+        (gain_param.value - UNITY).abs() < 1e-3,
+        "initial normalized Gain should be ~0.5, got {}",
         gain_param.value
     );
 
@@ -390,7 +393,7 @@ export default createPlugin(Vst3Gain, {
         &[vec![0.4; 64], vec![-0.2; 64]],
         &[before.channels[0].clone(), before.channels[1].clone()],
         1e-3,
-        "VST3 baseline before gesture",
+        "CLAP baseline before gesture",
     );
 
     // Send a parameter gesture setting Gain = 0.5.
@@ -400,7 +403,7 @@ export default createPlugin(Vst3Gain, {
             param_id: Some(param_id),
             index: None,
             slider: None,
-            value: Some(0.5),
+            value: Some(HALF_GAIN),
             plain_value: None,
             origin: Some("test".to_string()),
         })
@@ -411,7 +414,7 @@ export default createPlugin(Vst3Gain, {
             param_id: Some(param_id),
             index: None,
             slider: None,
-            value: Some(0.5),
+            value: Some(HALF_GAIN),
             plain_value: None,
             origin: Some("test".to_string()),
         })
@@ -422,7 +425,7 @@ export default createPlugin(Vst3Gain, {
             param_id: Some(param_id),
             index: None,
             slider: None,
-            value: Some(0.5),
+            value: Some(HALF_GAIN),
             plain_value: None,
             origin: Some("test".to_string()),
         })
@@ -447,8 +450,8 @@ export default createPlugin(Vst3Gain, {
         .find(|p| p.info.id == param_id)
         .expect("Gain parameter after gesture");
     assert!(
-        (updated_param.value - 0.5).abs() < 1e-3,
-        "CLAP parameter must reflect gesture value ~0.5, got {}",
+        (updated_param.value - HALF_GAIN).abs() < 1e-3,
+        "normalized CLAP parameter should be ~0.25, got {}",
         updated_param.value
     );
 }

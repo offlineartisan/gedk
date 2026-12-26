@@ -1044,3 +1044,102 @@ fn crossfaded_swap_sanitizes_nan_and_inf_outputs() {
     assert_eq!(out.channels[0][63], 0.5);
     assert_eq!(out.channels[1][63], 0.0);
 }
+
+#[test]
+fn live_scope_tracks_last_window_across_uneven_blocks() {
+    let (mut control, mut core) =
+        gedk_fx_audio::AudioProcessorCore::<PassthroughProcessor>::pair(48_000.0, 513, None);
+    control.set_signal(SignalSource::LiveInput).unwrap();
+    let mut expected = vec![0.0; HOST_SCOPE_LEN];
+    let mut scope = Vec::new();
+    for n in [17, 0, 255, 1, 256, 257, 513, 63] {
+        let l: Vec<_> = (0..n).map(|i| (expected.len() + i) as f32).collect();
+        let r = vec![-1.0; n];
+        let mut out_l = vec![0.0; n];
+        let mut out_r = vec![0.0; n];
+        let metrics = core
+            .render_block(Some((&l, &r)), &mut out_l, &mut out_r, n)
+            .unwrap();
+        expected.extend(l.iter().map(|x| (x - 1.0) * 0.5));
+        control.output_scope(&mut scope);
+        assert_eq!(scope, &expected[expected.len() - HOST_SCOPE_LEN..]);
+        let energy: f64 = l.iter().map(|&x| f64::from(x).powi(2)).sum();
+        let rms = (energy / n.max(1) as f64).sqrt() as f32;
+        let right = if n == 0 { 0.0 } else { 1.0 };
+        assert_eq!(
+            metrics.output_peak,
+            [l.last().copied().unwrap_or(0.0), right]
+        );
+        assert_eq!(metrics.output_rms, [rms, right]);
+    }
+}
+
+#[test]
+fn periodic_sources_keep_phase_and_respect_short_buffers() {
+    let mut router = SignalRouter::new(48_000.0);
+    let l = [0.0, 0.25, 0.5, 0.75, 1.0];
+    let r = [-0.25, -0.5, -0.75, -1.0, 0.0];
+    let clip = Arc::new(WavClip::decode_bytes(&encode_pcm16_wav(48_000, &l, &r)).unwrap());
+    router.replace_wav_clip(Some(clip.clone()));
+    for period in [None, Some(1), Some(5), Some(241)] {
+        router.set_source(match period {
+            None => SignalSource::WavLoop,
+            Some(p) => SignalSource::Impulse {
+                interval_secs: p as f64 / 48_000.0,
+                gain_db: 0.0,
+            },
+        });
+        let mut time = 0;
+        for n in [0, 3, 5, 2, 64, 513, 7] {
+            let mut left = vec![9.0; n + 2];
+            let mut right = vec![9.0; n];
+            router.fill_input(None, &mut left, &mut right, n + 1);
+            for i in 0..n {
+                let frame = (time + i) % clip.frames();
+                let expected = match period {
+                    None => (clip.left()[frame], clip.right()[frame]),
+                    Some(p) if (time + i) % p == 0 => (1.0, 1.0),
+                    Some(_) => (0.0, 0.0),
+                };
+                assert_eq!((left[i], right[i]), expected);
+            }
+            assert_eq!(left[n..], [9.0; 2]);
+            time += n;
+        }
+    }
+}
+
+#[test]
+fn post_mix_matches_framewise_fade_through_reversals_and_settling() {
+    let mut router = SignalRouter::new(48_000.0);
+    let mut bypass = 0.0_f32;
+    let step = 1.0 / 240.0;
+    let trim = db_to_linear(-3.0);
+    for (enabled, n) in [
+        (false, 32),
+        (true, 71),
+        (false, 29),
+        (true, 512),
+        (false, 511),
+    ] {
+        router.set_controls(RouterControls {
+            wet_dry_mix: 0.375,
+            output_trim_db: -3.0,
+            bypass: enabled,
+            ..Default::default()
+        });
+        let a: Vec<_> = (0..n).map(|i| -(i as f32) / 113.0).collect();
+        let b = vec![0.75; n];
+        let mut l = vec![0.0; n];
+        let mut r = vec![0.0; n];
+        router.apply_post_mix(&a, &b, &b, &a, &mut l, &mut r, n);
+        for i in 0..n {
+            bypass = (bypass + if enabled { step } else { -step }).clamp(0.0, 1.0);
+            for (dry, wet, out) in [(a[i], b[i], l[i]), (b[i], a[i], r[i])] {
+                let active = (dry * 0.625 + wet * 0.375) * trim;
+                let expected = active * (1.0 - bypass) + dry * bypass;
+                assert_eq!(out.to_bits(), expected.to_bits());
+            }
+        }
+    }
+}

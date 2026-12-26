@@ -136,6 +136,7 @@ impl AtomicMetrics {
     }
 
     /// Publishes `HOST_SCOPE_LEN` chronological mono-mixed output samples without allocating.
+    #[inline]
     pub fn store_scope(&self, ring: &[f32; HOST_SCOPE_LEN], write_pos: usize) {
         let next = 1 - self.scope_ready.load(Ordering::Relaxed);
         let slot = &self.scope_bufs[next];
@@ -214,8 +215,7 @@ pub struct AudioProcessorCore<P: AudioProcessor> {
     wet_r: Vec<f32>,
     events: Vec<P::Event>,
     out_events: Vec<P::OutEvent>,
-    scope_ring: [f32; HOST_SCOPE_LEN],
-    scope_write_pos: usize,
+    scope: [f32; HOST_SCOPE_LEN],
 }
 
 impl<P: AudioProcessor> AudioProcessorCore<P> {
@@ -279,8 +279,7 @@ impl<P: AudioProcessor> AudioProcessorCore<P> {
             wet_r: vec![0.0; block],
             events: Vec::with_capacity(MAX_BLOCK_EVENTS),
             out_events: vec![P::OutEvent::default(); MAX_BLOCK_OUT_EVENTS],
-            scope_ring: [0.0; HOST_SCOPE_LEN],
-            scope_write_pos: 0,
+            scope: [0.0; HOST_SCOPE_LEN],
         };
 
         (control, core)
@@ -419,12 +418,15 @@ impl<P: AudioProcessor> AudioProcessorCore<P> {
             n,
         );
 
-        for i in 0..n {
-            self.scope_ring[self.scope_write_pos] = 0.5 * (out_l[i] + out_r[i]);
-            self.scope_write_pos = (self.scope_write_pos + 1) % HOST_SCOPE_LEN;
+        // Keep the scope in chronological order. For blocks at least a
+        // window long, discard the entire history and mix only the last window.
+        let count = n.min(HOST_SCOPE_LEN);
+        self.scope.copy_within(count.., 0);
+        let newest = &mut self.scope[HOST_SCOPE_LEN - count..];
+        for i in 0..count {
+            newest[i] = 0.5 * (out_l[n - count + i] + out_r[n - count + i]);
         }
-        self.metrics
-            .store_scope(&self.scope_ring, self.scope_write_pos);
+        self.metrics.store_scope(&self.scope, 0);
 
         let (out_peak, out_rms) = measure_stereo(&out_l[..n], &out_r[..n]);
         self.frames_processed += n as u64;
@@ -808,18 +810,18 @@ fn measure_stereo(left: &[f32], right: &[f32]) -> ([f32; 2], [f32; 2]) {
     let (mut pl, mut pr) = (0.0f32, 0.0f32);
     let (mut sl, mut sr) = (0.0f64, 0.0f64);
     for i in 0..n {
-        let l = left[i];
-        let r = right[i];
-        if l.is_finite() {
-            pl = pl.max(l.abs());
-            let ld = f64::from(l);
-            sl += ld * ld;
+        // Keep the f64 sums in frame order. Zeroing invalid samples lets the
+        // two channels share the same arithmetic without branching around it.
+        let l = finite_or_zero_f32(left[i]).abs();
+        let r = finite_or_zero_f32(right[i]).abs();
+        if l > pl {
+            pl = l;
         }
-        if r.is_finite() {
-            pr = pr.max(r.abs());
-            let rd = f64::from(r);
-            sr += rd * rd;
+        if r > pr {
+            pr = r;
         }
+        sl += f64::from(l) * f64::from(l);
+        sr += f64::from(r) * f64::from(r);
     }
     let inv = 1.0 / (n as f64);
     (
