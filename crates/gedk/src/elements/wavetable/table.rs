@@ -87,7 +87,11 @@ impl Wavetable {
     /// assumed. Of a stereo file, the first channel is read.
     pub fn decode(name: impl Into<Arc<str>>, bytes: &[u8]) -> Result<Self, String> {
         let audio = decode(bytes)?;
-        let samples: Vec<f32> = audio.samples.into_iter().step_by(audio.channels).collect();
+        let samples = if audio.channels == 1 {
+            audio.samples
+        } else {
+            audio.samples.into_iter().step_by(audio.channels).collect()
+        };
         let frame_len = audio.frame.unwrap_or_else(|| samples.len().clamp(2, 2048));
         Self::new(name, samples, frame_len)
     }
@@ -550,5 +554,28 @@ mod tests {
         let table = Wavetable::new("t", vec![f32::NAN, f32::INFINITY, 0.5, 0.0], 2).unwrap();
         assert!(table.rows().iter().flatten().all(|x| x.abs() <= 1.0));
         assert!(Wavetable::new("t", vec![0.0; 3], 4).is_err());
+    }
+    #[test]
+    fn decode_mono_and_stereo_extract_first_channel_exact() {
+        let mono_data: Vec<u8> = [0_i16, 16_384, -16_384, -32_768]
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        let mono = Wavetable::decode("mono", &wav(1, 16, &[], &mono_data)).unwrap();
+        assert_eq!(mono.frame(0), &[0.0, 0.5, -0.5, -1.0]);
+
+        let stereo_data: Vec<u8> = [0_i16, 999, 16_384, -999, -16_384, 555, -32_768, -555]
+            .into_iter()
+            .flat_map(i16::to_le_bytes)
+            .collect();
+        let mut fmt = Vec::new();
+        for x in [1_u16, 2, 0xbb80, 0, 0, 0, 4, 16] {
+            fmt.extend(x.to_le_bytes());
+        }
+        let mut stereo_wav = b"RIFF\0\0\0\0WAVE".to_vec();
+        stereo_wav.extend(chunk(b"fmt ", &fmt));
+        stereo_wav.extend(chunk(b"data", &stereo_data));
+        let stereo = Wavetable::decode("stereo", &stereo_wav).unwrap();
+        assert_eq!(stereo.frame(0), &[0.0, 0.5, -0.5, -1.0]);
     }
 }
